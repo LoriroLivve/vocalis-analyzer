@@ -1,0 +1,18 @@
+[project]
+name = "vocalis-analyzer"
+version = "0.1.0"
+description = "Turn isolated vocal recordings into editable notes and export MIDI/VSQX for VOCALOID"
+license = "MIT"
+readme = "README.md"
+authors = [
+    { name = "LoriroLivve", email = "jambalj38@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+vocalis-analyzer = "vocalis_analyzer:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
