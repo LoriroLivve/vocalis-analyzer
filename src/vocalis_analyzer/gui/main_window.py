@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from vocalis_analyzer.core.audio import AudioError, is_silent, load_audio
+from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.export_common import ExportError
 from vocalis_analyzer.core.model import Project
 from vocalis_analyzer.core.notes import is_low_confidence
@@ -54,6 +55,11 @@ class MainWindow(QMainWindow):
         self.hint.setStyleSheet("font-size: 15px; font-weight: bold; padding: 6px;")
         self.info = QLabel()
         self.table_model = NoteTableModel(self)
+        self.editor = NoteEditor(self.project)
+        self.table_model.set_editor(self.editor)
+        queued = Qt.ConnectionType.QueuedConnection
+        self.table_model.edited.connect(self._after_edit, type=queued)
+        self.table_model.edit_failed.connect(self._on_edit_failed, type=queued)
         self.table = QTableView()
         self.table.setModel(self.table_model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -116,6 +122,20 @@ class MainWindow(QMainWindow):
             "Export the notes as a MIDI file",
         )
         self.quit_action = self._action("&Quit", self.close, keys.Quit)
+        self.undo_action = self._action("Undo", self.undo, keys.Undo, "Undo")
+        self.redo_action = self._action("Redo", self.redo, keys.Redo, "Redo")
+        self.add_note_action = self._action(
+            "Add Note",
+            self.add_note,
+            QKeySequence("Ins"),
+            "Add a note after the selected note",
+        )
+        self.delete_action = self._action(
+            "Delete Notes",
+            self.delete_notes,
+            keys.Delete,
+            "Delete the selected notes (you can undo this)",
+        )
 
         file_menu = self.menuBar().addMenu("&File")
         for action in (
@@ -131,6 +151,13 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
 
+        edit_menu = self.menuBar().addMenu("&Edit")
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.add_note_action)
+        edit_menu.addAction(self.delete_action)
+
         toolbar = self.addToolBar("Workflow")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -139,6 +166,14 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.export_action)
         toolbar.addSeparator()
         toolbar.addAction(self.save_action)
+        toolbar.addSeparator()
+        for action in (
+            self.undo_action,
+            self.redo_action,
+            self.add_note_action,
+            self.delete_action,
+        ):
+            toolbar.addAction(action)
 
     # ----- state -------------------------------------------------------------
 
@@ -146,7 +181,12 @@ class MainWindow(QMainWindow):
         self.project = project
         self.project_path = path
         self.dirty = dirty
+        self._reset_editor()
         self._refresh()
+
+    def _reset_editor(self) -> None:
+        self.editor = NoteEditor(self.project)
+        self.table_model.set_editor(self.editor)
 
     def _refresh(self) -> None:
         """Update title, hint, info line, table and enabled actions."""
@@ -159,7 +199,12 @@ class MainWindow(QMainWindow):
         )
         self.analyze_action.setEnabled(audio_ok)
         self.export_action.setEnabled(bool(notes))
-        self.table_model.set_notes(notes)
+        self.table_model.refresh()
+        self.undo_action.setEnabled(self.editor.can_undo())
+        self.redo_action.setEnabled(self.editor.can_redo())
+        self.undo_action.setToolTip(f"Undo: {self.editor.undo_text() or 'nothing'}")
+        self.redo_action.setToolTip(f"Redo: {self.editor.redo_text() or 'nothing'}")
+        self.delete_action.setEnabled(bool(notes))
 
         if not audio_ok and not notes:
             hint = "Step 1: Import an isolated vocal recording (singing only)."
@@ -167,8 +212,8 @@ class MainWindow(QMainWindow):
             hint = "Step 2: Click Analyze to detect the sung notes."
         else:
             hint = (
-                "Step 3: Review the notes. Yellow rows are uncertain, so check "
-                "them by ear. Then Save or Export."
+                "Step 3: Check the notes. Yellow rows are uncertain. "
+                "Double-click a cell to correct it. Then Save or Export."
             )
         self.hint.setText(hint)
 
@@ -321,6 +366,45 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"Exported {path.name}", 5000)
 
+    # ----- editing -----------------------------------------------------------
+
+    def _selected_rows(self) -> list[int]:
+        selection = self.table.selectionModel().selectedRows()
+        return sorted({index.row() for index in selection})
+
+    def _after_edit(self, row: int | None = None) -> None:
+        self.dirty = True
+        self._refresh()
+        if row is not None:
+            self.table.selectRow(row)
+            self.table.scrollTo(self.table_model.index(row, 0))
+
+    def _on_edit_failed(self, message: str) -> None:
+        self._show_error("Invalid value", message)
+
+    def undo(self) -> None:
+        if self.editor.undo():
+            self._after_edit()
+
+    def redo(self) -> None:
+        if self.editor.redo():
+            self._after_edit()
+
+    def add_note(self) -> None:
+        rows = self._selected_rows()
+        self._after_edit(self.editor.add_note_after(rows[-1] if rows else None))
+
+    def delete_notes(self) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            self.statusBar().showMessage("Select the notes to delete first.", 5000)
+            return
+        self.editor.delete_notes(rows)
+        self._after_edit()
+        self.statusBar().showMessage(
+            f"Deleted {len(rows)} note(s). Use Undo to restore them.", 5000
+        )
+
     # ----- analysis ----------------------------------------------------------
 
     def analyze(self) -> None:
@@ -368,6 +452,7 @@ class MainWindow(QMainWindow):
         self._close_progress()
         self.project.f0 = result.f0
         self.project.notes = result.notes
+        self._reset_editor()
         self.dirty = True
         self._refresh()
         if result.notes:
