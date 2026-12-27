@@ -1,6 +1,6 @@
 import pytest
 
-from vocalis_analyzer.core.editing import NoteEditor
+from vocalis_analyzer.core.editing import NoteEditor, snap_to_grid
 from vocalis_analyzer.core.model import Note, Project
 
 
@@ -127,3 +127,24 @@ def test_undo_and_redo_with_empty_history(editor):
     assert not editor.undo()
     assert not editor.redo()
     assert editor.undo_text() == ""
+
+
+@pytest.mark.parametrize(
+    "seconds, expected",
+    [(0.0, 0.0), (0.06, 0.0), (0.07, 0.125), (0.5, 0.5), (1.01, 1.0)],
+)
+def test_snap_to_grid_at_120_bpm(seconds, expected):
+    # 120 BPM: a quarter note is 0.5 s, so a 16th note is 0.125 s
+    assert snap_to_grid(Project(tempo_bpm=120.0), seconds) == pytest.approx(expected)
+
+
+def test_snap_to_grid_respects_first_beat_offset():
+    project = Project(tempo_bpm=120.0, first_beat_offset=0.1)
+    assert snap_to_grid(project, 0.12) == pytest.approx(0.1)
+    assert snap_to_grid(project, 0.2) == pytest.approx(0.225)
+
+
+def test_add_note_returns_sorted_row(editor):
+    row = editor.add_note(Note(0.75, 0.9, 70))
+    assert row == 2
+    assert editor.undo_text() == "Add note"

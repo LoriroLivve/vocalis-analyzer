@@ -4,11 +4,20 @@ import copy
 from collections.abc import Iterable
 from dataclasses import replace
 
-from vocalis_analyzer.core.model import Note, Project
+from vocalis_analyzer.core.model import TICKS_PER_QUARTER, Note, Project
 
 NEW_NOTE_LENGTH = 0.5  # seconds
 NEW_NOTE_PITCH = 60  # C4
 CHECKED_FIELDS = {"start", "end", "pitch"}
+SNAP_TICKS = TICKS_PER_QUARTER // 4  # a 16th note
+
+
+def snap_to_grid(
+    project: Project, seconds: float, grid_ticks: int = SNAP_TICKS
+) -> float:
+    """Move a time to the nearest grid line (default: 16th notes)."""
+    ticks = project.seconds_to_ticks(seconds)
+    return project.ticks_to_seconds(round(ticks / grid_ticks) * grid_ticks)
 
 
 class NoteEditor:
@@ -81,6 +90,11 @@ class NoteEditor:
         duration = self.project.notes[index].duration
         return self.update_note(index, "Move note", start=start, end=start + duration)
 
+    def add_note(self, note: Note) -> int:
+        """Add a note. Returns its row."""
+        self._commit("Add note", [*self._copy_notes(), note])
+        return self._index_of(note)
+
     def add_note_after(self, index: int | None) -> int:
         """Add a note after the given row (or after the last note if None)."""
         if index is None:
@@ -89,9 +103,7 @@ class NoteEditor:
         else:
             start = self.notes[index].end
             pitch = self.notes[index].pitch
-        new = Note(start, start + NEW_NOTE_LENGTH, pitch)
-        self._commit("Add note", [*self._copy_notes(), new])
-        return self._index_of(new)
+        return self.add_note(Note(start, start + NEW_NOTE_LENGTH, pitch))
 
     def delete_notes(self, indices: Iterable[int]) -> None:
         drop = set(indices)

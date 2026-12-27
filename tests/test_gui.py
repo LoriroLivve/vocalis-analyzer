@@ -1,12 +1,18 @@
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 
 from vocalis_analyzer.core.audio import load_audio
 from vocalis_analyzer.core.editing import NoteEditor
-from vocalis_analyzer.core.model import AnalysisSettings, Note, Project
+from vocalis_analyzer.core.model import AnalysisSettings, F0Track, Note, Project
 from vocalis_analyzer.gui.main_window import MainWindow
 from vocalis_analyzer.gui.note_table import NoteTableModel
+from vocalis_analyzer.gui.piano_roll import (
+    ROW_HEIGHT,
+    NoteItem,
+    PianoRollView,
+    pitch_to_y,
+)
 from vocalis_analyzer.gui.player import format_time
 from vocalis_analyzer.gui.waveform_view import WaveformView
 from vocalis_analyzer.gui.worker import AnalysisWorker
@@ -165,3 +171,76 @@ def test_window_loads_audio_for_playback(make_sine, write_audio, qtbot):
     assert window.time_label.text() == "0:00.0 / 0:02.0"
     window.table.selectRow(0)
     assert window.waveform._highlight == (0.5, 1.0)
+
+
+@pytest.fixture
+def roll(qtbot):
+    view = PianoRollView()
+    qtbot.addWidget(view)
+    view.resize(800, 400)
+    view.show()
+    project = Project(
+        notes=[Note(0.0, 0.5, 60, confidence=0.3), Note(1.0, 1.5, 64)],
+        f0=F0Track([0.0, 0.01, 0.02], [261.6, None, 262.0], [0.9, 0.1, 0.9]),
+    )
+    view.set_project(project, duration=2.0)
+    return view
+
+
+def view_point(view, seconds, pitch):
+    """Viewport position of the middle of a pitch row at a time."""
+    scene = QPointF(seconds * view.px_per_second, pitch_to_y(pitch) + ROW_HEIGHT / 2)
+    return view.mapFromScene(scene)
+
+
+def test_piano_roll_draws_notes_and_curve(roll):
+    notes = [i for i in roll.scene().items() if isinstance(i, NoteItem)]
+    assert len(notes) == 2
+    assert any(item.low for item in notes)  # the uncertain note is marked
+    assert not roll.grab().isNull()  # background, grid and curve paint without errors
+
+
+def test_piano_roll_drag_moves_note(roll, qtbot):
+    start = view_point(roll, 0.25, 60)
+    target = view_point(roll, 1.25 + 1.0, 61)  # 1 s later (beyond note 2), 1 row up
+    with qtbot.waitSignal(roll.note_edited) as blocker:
+        qtbot.mousePress(roll.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        qtbot.mouseMove(roll.viewport(), pos=target)
+        qtbot.mouseRelease(roll.viewport(), Qt.MouseButton.LeftButton, pos=target)
+    row, new_start, new_end, pitch, what = blocker.args
+    assert (row, pitch, what) == (0, 61, "Move note")
+    assert new_start == pytest.approx(2.0, abs=0.02)
+    assert new_end - new_start == pytest.approx(0.5)
+
+
+def test_piano_roll_click_selects_without_editing(roll, qtbot):
+    clicked, edited = [], []
+    roll.note_clicked.connect(clicked.append)
+    roll.note_edited.connect(lambda *args: edited.append(args))
+    qtbot.mouseClick(
+        roll.viewport(), Qt.MouseButton.LeftButton, pos=view_point(roll, 1.2, 64)
+    )
+    assert clicked == [1]
+    assert edited == []
+
+
+def test_piano_roll_double_click_requests_new_note(roll, qtbot):
+    with qtbot.waitSignal(roll.add_requested) as blocker:
+        qtbot.mouseDClick(
+            roll.viewport(), Qt.MouseButton.LeftButton, pos=view_point(roll, 0.75, 67)
+        )
+    start, pitch = blocker.args
+    assert pitch == 67
+    assert start == pytest.approx(0.75, abs=0.02)
+
+
+def test_window_applies_roll_edit_with_undo(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._set_project(Project(notes=[Note(0.0, 0.5, 60)]), None, dirty=False)
+    window._on_roll_edit(0, 1.0, 1.5, 62, "Move note")
+    note = window.project.notes[0]
+    assert (note.start, note.end, note.pitch) == (1.0, 1.5, 62)
+    assert window.editor.undo_text() == "Move note"
+    window.undo()
+    assert window.project.notes[0].pitch == 60

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QProgressDialog,
+    QSplitter,
     QTableView,
     QToolButton,
     QVBoxLayout,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
 from vocalis_analyzer.core.audio import AudioError, is_silent, load_audio
 from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.export_common import ExportError
-from vocalis_analyzer.core.model import Project
+from vocalis_analyzer.core.model import Note, Project
 from vocalis_analyzer.core.notes import is_low_confidence
 from vocalis_analyzer.core.pipeline import export_project
 from vocalis_analyzer.core.project_io import (
@@ -33,6 +34,7 @@ from vocalis_analyzer.core.project_io import (
     save_project,
 )
 from vocalis_analyzer.gui.note_table import NoteTableModel
+from vocalis_analyzer.gui.piano_roll import PianoRollView
 from vocalis_analyzer.gui.player import AudioPlayer, format_time
 from vocalis_analyzer.gui.waveform_view import WaveformView
 from vocalis_analyzer.gui.worker import AnalysisWorker
@@ -56,6 +58,7 @@ class MainWindow(QMainWindow):
         self._audio = None  # loaded Audio, used for the waveform
         self.player = AudioPlayer(self)
         self.waveform = WaveformView()
+        self.piano_roll = PianoRollView()
         self.time_label = QLabel()
 
         self.hint = QLabel()
@@ -91,7 +94,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.info)
         layout.addWidget(self.waveform)
         layout.addLayout(transport)
-        layout.addWidget(self.table, stretch=1)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.piano_roll)
+        splitter.addWidget(self.table)
+        splitter.setSizes([450, 200])
+        layout.addWidget(splitter, stretch=1)
         self.setCentralWidget(central)
 
         self.player.position_changed.connect(self._on_position)
@@ -99,6 +106,10 @@ class MainWindow(QMainWindow):
         self.player.error.connect(self._on_player_error)
         self.waveform.seek_requested.connect(self.player.seek)
         self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
+        self.piano_roll.note_clicked.connect(self.table.selectRow)
+        self.piano_roll.seek_requested.connect(self.player.seek)
+        self.piano_roll.note_edited.connect(self._on_roll_edit, type=queued)
+        self.piano_roll.add_requested.connect(self._on_roll_add, type=queued)
 
         self.resize(1000, 750)
         self._on_position(0.0)
@@ -174,6 +185,12 @@ class MainWindow(QMainWindow):
             QKeySequence("P"),
             "Play only the selected note, to check it by ear",
         )
+        self.snap_action = QAction("Snap to Grid", self)
+        self.snap_action.setCheckable(True)
+        self.snap_action.setToolTip(
+            "Align moved and resized notes to 16th notes (set the tempo first)"
+        )
+        self.snap_action.toggled.connect(self._on_snap_toggled)
 
         file_menu = self.menuBar().addMenu("&File")
         for action in (
@@ -195,6 +212,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.add_note_action)
         edit_menu.addAction(self.delete_action)
+        edit_menu.addAction(self.snap_action)
 
         playback_menu = self.menuBar().addMenu("&Playback")
         playback_menu.addAction(self.play_action)
@@ -215,6 +233,7 @@ class MainWindow(QMainWindow):
             self.redo_action,
             self.add_note_action,
             self.delete_action,
+            self.snap_action,
         ):
             toolbar.addAction(action)
 
@@ -231,6 +250,7 @@ class MainWindow(QMainWindow):
             self._set_audio(audio)
         else:
             self._load_project_audio()
+        self.piano_roll.set_project(self.project, self._duration())
         self._refresh()
 
     def _reset_editor(self) -> None:
@@ -259,6 +279,8 @@ class MainWindow(QMainWindow):
         self.stop_action.setEnabled(has_audio)
         self.play_note_action.setEnabled(has_audio and bool(notes))
         self.waveform.set_highlight(None)  # re-set when a row is selected
+        self.piano_roll.select_row(None, scroll=False)
+        self.piano_roll.rebuild()
 
         if not audio_ok and not notes:
             hint = "Step 1: Import an isolated vocal recording (singing only)."
@@ -266,8 +288,9 @@ class MainWindow(QMainWindow):
             hint = "Step 2: Click Analyze to detect the sung notes."
         else:
             hint = (
-                "Step 3: Check the notes. Yellow rows are uncertain. "
-                "Double-click a cell to correct it. Then Save or Export."
+                "Step 3: Check the notes against the black pitch curve. Orange "
+                "notes are uncertain. Drag a note to move it, drag its right edge "
+                "to resize, double-click to add. Then Save or Export."
             )
         self.hint.setText(hint)
 
@@ -460,6 +483,32 @@ class MainWindow(QMainWindow):
             f"Deleted {len(rows)} note(s). Use Undo to restore them.", 5000
         )
 
+    def _duration(self) -> float:
+        return self._audio.duration if self._audio is not None else 0.0
+
+    def _on_snap_toggled(self, checked: bool) -> None:
+        self.piano_roll.snap = checked
+
+    def _on_roll_edit(self, row, start, end, pitch, description) -> None:
+        try:
+            new_row = self.editor.update_note(
+                row, description, start=start, end=end, pitch=pitch
+            )
+        except ValueError as exc:
+            self._show_error("Invalid edit", str(exc))
+            self.piano_roll.rebuild()  # undo the on-screen preview
+            return
+        self._after_edit(new_row)
+
+    def _on_roll_add(self, start: float, pitch: int) -> None:
+        length = 60.0 / self.project.tempo_bpm  # one beat
+        try:
+            row = self.editor.add_note(Note(start, start + length, pitch))
+        except ValueError as exc:
+            self._show_error("Could not add note", str(exc))
+            return
+        self._after_edit(row)
+
     # ----- analysis ----------------------------------------------------------
 
     def analyze(self) -> None:
@@ -510,6 +559,7 @@ class MainWindow(QMainWindow):
         self._reset_editor()
         self.dirty = True
         self._refresh()
+        self.piano_roll.set_project(self.project, self._duration())
         if result.notes:
             self.statusBar().showMessage(f"Detected {len(result.notes)} notes.", 5000)
         else:
@@ -531,6 +581,7 @@ class MainWindow(QMainWindow):
         self._audio = audio
         self.player.load(str(audio.path) if audio is not None else None)
         self.waveform.set_audio(audio)
+        self.piano_roll.duration = self._duration()
         self._on_position(0.0)
 
     def _load_project_audio(self) -> None:
@@ -561,6 +612,7 @@ class MainWindow(QMainWindow):
         self.waveform.set_position(seconds)
         total = self._audio.duration if self._audio is not None else 0.0
         self.time_label.setText(f"{format_time(seconds)} / {format_time(total)}")
+        self.piano_roll.set_position(seconds, follow=self.player.is_playing())
 
     def _on_playing_changed(self, playing: bool) -> None:
         self.play_action.setText("Pause" if playing else "Play")
@@ -572,9 +624,11 @@ class MainWindow(QMainWindow):
         rows = self._selected_rows()
         if not rows:
             self.waveform.set_highlight(None)
+            self.piano_roll.select_row(None)
             return
         note = self.project.notes[rows[0]]
         self.waveform.set_highlight((note.start, note.end))
+        self.piano_roll.select_row(rows[0])
         if not self.player.is_playing():
             self.player.seek(note.start)
 
