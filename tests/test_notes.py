@@ -7,6 +7,7 @@ from vocalis_analyzer.core.notes import (
     hz_to_midi,
     is_low_confidence,
     midi_to_name,
+    name_to_midi,
 )
 
 FRAME = 0.01  # seconds per frame in hand-built tracks
@@ -110,3 +111,32 @@ def test_no_notes_for_empty_or_unvoiced_tracks(frames):
 )
 def test_midi_to_name(pitch, name):
     assert midi_to_name(pitch) == name
+
+
+@pytest.mark.parametrize(
+    "text, pitch",
+    [
+        ("C4", 60),
+        ("c4", 60),
+        ("A4", 69),
+        ("F#3", 54),
+        ("Bb4", 70),
+        ("bb4", 70),
+        ("60", 60),
+        (" D5 ", 74),
+        ("C-1", 0),
+    ],
+)
+def test_name_to_midi(text, pitch):
+    assert name_to_midi(text) == pitch
+
+
+@pytest.mark.parametrize("text", ["H4", "C", "C#", "", "abc", "128", "G9#", "C10"])
+def test_name_to_midi_rejects_invalid(text):
+    with pytest.raises(ValueError):
+        name_to_midi(text)
+
+
+@pytest.mark.parametrize("pitch", [0, 45, 60, 61, 70, 127])
+def test_name_round_trip(pitch):
+    assert name_to_midi(midi_to_name(pitch)) == pitch

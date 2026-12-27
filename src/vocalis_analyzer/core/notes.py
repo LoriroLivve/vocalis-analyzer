@@ -10,6 +10,8 @@
 A note's confidence is the average voiced probability of its frames.
 """
 
+import re
+
 import numpy as np
 from scipy.ndimage import median_filter
 
@@ -24,6 +26,9 @@ from vocalis_analyzer.core.model import (
 SPLIT_SEMITONES = 0.7
 LOW_CONFIDENCE = 0.7
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_NOTE_PATTERN = re.compile(r"^([A-Ga-g])([#b]?)(-?\d+)$")
+_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_ACCIDENTALS = {"": 0, "#": 1, "b": -1}
 
 
 def hz_to_midi(freq):
@@ -98,3 +103,26 @@ def _split_by_pitch(pitch: np.ndarray) -> list[tuple[int, int]]:
 def midi_to_name(pitch: int) -> str:
     """MIDI number to note name: 60 -> 'C4' (middle C), 69 -> 'A4'."""
     return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 1}"
+
+
+def name_to_midi(text: str) -> int:
+    """Parse a note name ('C4', 'f#3', 'Bb4') or a MIDI number ('60')."""
+    text = text.strip()
+    if text.lstrip("-").isdigit():
+        pitch = int(text)
+    else:
+        match = _NOTE_PATTERN.match(text)
+        if match is None:
+            raise ValueError(
+                f"'{text}' is not a note. Use a name like C4, F#3 or Bb4, "
+                "or a MIDI number from 0 to 127."
+            )
+        letter, accidental, octave = match.groups()
+        pitch = (
+            (int(octave) + 1) * 12
+            + _SEMITONES[letter.upper()]
+            + _ACCIDENTALS[accidental]
+        )
+    if not MIDI_MIN <= pitch <= MIDI_MAX:
+        raise ValueError(f"Note '{text}' is outside the MIDI range 0-127.")
+    return pitch
