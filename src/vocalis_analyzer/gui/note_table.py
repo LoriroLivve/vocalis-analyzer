@@ -108,6 +108,10 @@ class NoteTableModel(QAbstractTableModel):
         if not index.isValid():
             return False
         row, column, text = index.row(), index.column(), str(value).strip()
+        if text == self.data(index, role):
+            # The cell was opened but not changed. Applying its text anyway would
+            # round the time to 3 decimals and mark the note as checked.
+            return True
         editor = self._editor
         try:
             if column == COL_START:

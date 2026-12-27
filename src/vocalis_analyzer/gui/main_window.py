@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -60,6 +61,20 @@ EXPORT_FILTER = "VOCALOID4 file (*.vsqx);;MIDI file (*.mid)"
 Yes = QMessageBox.StandardButton.Yes
 
 
+class AnalysisProgressDialog(QProgressDialog):
+    """Stays open until the analysis ends, because it cannot be cancelled.
+
+    Closing it early would unblock the main window while the analysis thread is
+    still running, and its result could then replace another project's notes.
+    """
+
+    def reject(self) -> None:  # called when the user presses Esc
+        pass
+
+    def closeEvent(self, event) -> None:  # the X button in the title bar
+        event.ignore()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, recovery_dir: Path | None = None):
         super().__init__()
@@ -71,6 +86,7 @@ class MainWindow(QMainWindow):
         self._worker: AnalysisWorker | None = None
         self._progress: QProgressDialog | None = None
         self._audio = None  # loaded Audio, used for the waveform
+        self._shown_notes: list[Note] | None = None  # the list the table shows now
         self.player = AudioPlayer(self)
         self.waveform = WaveformView()
         self.music_bar = MusicSettingsBar()
@@ -128,6 +144,9 @@ class MainWindow(QMainWindow):
         self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self.piano_roll.note_clicked.connect(self.table.selectRow)
         self.piano_roll.seek_requested.connect(self.player.seek)
+        # A click on empty space also deselects the note in the table, so Delete
+        # cannot remove a note that no longer looks selected.
+        self.piano_roll.seek_requested.connect(self.table.clearSelection)
         self.piano_roll.note_edited.connect(self._on_roll_edit, type=queued)
         self.piano_roll.add_requested.connect(self._on_roll_add, type=queued)
         self.piano_roll.lyric_edit_requested.connect(self._edit_note_lyric, type=queued)
@@ -322,7 +341,13 @@ class MainWindow(QMainWindow):
         self.analyze_action.setEnabled(audio_ok)
         self.advanced_panel.reanalyze_button.setEnabled(audio_ok)
         self.export_action.setEnabled(bool(notes))
-        self.table_model.refresh()
+        if notes is not self._shown_notes:
+            # Every edit creates a new list. The same list means the notes did not
+            # change (e.g. after saving), so the user's selection can stay.
+            self._shown_notes = notes
+            self.table_model.refresh()
+            self.waveform.set_highlight(None)  # re-set when a row is selected
+            self.piano_roll.select_row(None, scroll=False)
         self.undo_action.setEnabled(self.editor.can_undo())
         self.redo_action.setEnabled(self.editor.can_redo())
         self.undo_action.setToolTip(f"Undo: {self.editor.undo_text() or 'nothing'}")
@@ -334,8 +359,6 @@ class MainWindow(QMainWindow):
         self.play_action.setEnabled(has_audio)
         self.stop_action.setEnabled(has_audio)
         self.play_note_action.setEnabled(has_audio and bool(notes))
-        self.waveform.set_highlight(None)  # re-set when a row is selected
-        self.piano_roll.select_row(None, scroll=False)
         self.piano_roll.rebuild()
 
         if not audio_ok and not notes:
@@ -369,6 +392,7 @@ class MainWindow(QMainWindow):
 
     def _confirm_discard(self) -> bool:
         """Ask to save unsaved changes. Return False if the user cancels."""
+        self._commit_pending_edits()
         if not self.dirty:
             return True
         buttons = QMessageBox.StandardButton
@@ -458,7 +482,17 @@ class MainWindow(QMainWindow):
             self.dirty = True
             self._refresh()
 
+    def _commit_pending_edits(self) -> None:
+        """Apply text still being typed in a table cell or a number field.
+
+        Qt applies such text only after Enter or when the field loses the focus,
+        and a shortcut like Ctrl+S does neither.
+        """
+        self.table.setFocus()
+        QApplication.sendPostedEvents(self)  # handle the queued `edited` signal now
+
     def save(self) -> bool:
+        self._commit_pending_edits()
         if self.project_path is None:
             return self.save_as()
         return self._write(self.project_path)
@@ -491,6 +525,7 @@ class MainWindow(QMainWindow):
         return True
 
     def export(self) -> None:
+        self._commit_pending_edits()
         path, chosen_filter = QFileDialog.getSaveFileName(
             self, "Export", str(self._default_path(".vsqx")), EXPORT_FILTER
         )
@@ -671,10 +706,13 @@ class MainWindow(QMainWindow):
             self.dirty = True
 
     def _start_analysis(self) -> None:
-        self._progress = QProgressDialog("Analyzing the singing...", "", 0, 100, self)
+        self._progress = AnalysisProgressDialog(
+            "Analyzing the singing...", "", 0, 100, self
+        )
         self._progress.setWindowTitle(APP_NAME)
         self._progress.setWindowModality(Qt.WindowModality.WindowModal)
         self._progress.setCancelButton(None)
+        self._progress.setAutoReset(False)  # stay open at 100% until notes are ready
         self._progress.setMinimumDuration(0)
         self._progress.setValue(0)
         self._progress.show()
@@ -693,7 +731,8 @@ class MainWindow(QMainWindow):
 
     def _close_progress(self) -> None:
         if self._progress is not None:
-            self._progress.close()
+            self._progress.hide()  # not close(), which this dialog ignores
+            self._progress.deleteLater()
             self._progress = None
 
     @Slot(float)
@@ -824,7 +863,9 @@ class MainWindow(QMainWindow):
     # ----- window ------------------------------------------------------------
 
     def closeEvent(self, event) -> None:
-        if self._confirm_discard():
+        if self._progress is not None:
+            event.ignore()  # the analysis thread is still running
+        elif self._confirm_discard():
             self.player.stop()
             clear_recovery(self.recovery_dir)
             event.accept()

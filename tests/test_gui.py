@@ -1,6 +1,10 @@
+import json
+import threading
+
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QMessageBox
 
 from vocalis_analyzer.core.audio import load_audio
 from vocalis_analyzer.core.editing import NoteEditor
@@ -11,12 +15,13 @@ from vocalis_analyzer.core.model import (
     Project,
     TimeSignature,
 )
+from vocalis_analyzer.core.project_io import load_project, save_project
 from vocalis_analyzer.core.recovery import find_recovery, write_recovery
 from vocalis_analyzer.gui.advanced_panel import AdvancedPanel
 from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.main_window import MainWindow
 from vocalis_analyzer.gui.music_settings import MusicSettingsBar
-from vocalis_analyzer.gui.note_table import NoteTableModel
+from vocalis_analyzer.gui.note_table import COL_LYRIC, COL_START, NoteTableModel
 from vocalis_analyzer.gui.piano_roll import (
     ROW_HEIGHT,
     NoteItem,
@@ -99,6 +104,29 @@ def test_table_rejects_invalid_value(qtbot):
     assert "not a note" in errors[0]
     assert not model.setData(model.index(0, 0), "soon")
     assert "not a time" in errors[1]
+
+
+@pytest.mark.parametrize("text", ["nan", "inf"])
+def test_table_rejects_times_that_are_not_ordinary_numbers(qtbot, text):
+    model = make_model([Note(0.0, 0.5, 60)])
+    errors = []
+    model.edit_failed.connect(errors.append)
+    assert not model.setData(model.index(0, 1), text)
+    assert "ordinary numbers" in errors[0]
+    assert model._notes[0].end == 0.5
+
+
+@pytest.mark.parametrize("column", [0, 1, 2, 3], ids=["start", "end", "note", "lyric"])
+def test_opening_a_cell_without_changing_it_is_not_an_edit(qtbot, column):
+    # detected times have more decimals than the table shows
+    note = Note(0.116099, 0.696599, 60, lyric="さ", confidence=0.4)
+    model = make_model([note])
+    edited = []
+    model.edited.connect(edited.append)
+    index = model.index(0, column)
+    model.setData(index, model.data(index, Qt.ItemDataRole.EditRole))
+    assert model._notes == [note]
+    assert edited == []
 
 
 def test_window_edit_undo_redo(qtbot):
@@ -424,3 +452,184 @@ def test_no_recovery_question_when_nothing_to_recover(qtbot, tmp_path):
     qtbot.addWidget(window)
     window.check_recovery()  # returns quietly; no dialog is shown
     assert not window.dirty
+
+
+@pytest.fixture
+def dialogs(monkeypatch):
+    """Record message boxes instead of showing them; questions get 'Discard'."""
+    shown = []
+
+    def record(answer):
+        def show(parent, title, text, *args):
+            shown.append(text)
+            return answer
+
+        return show
+
+    buttons = QMessageBox.StandardButton
+    monkeypatch.setattr(QMessageBox, "question", record(buttons.Discard))
+    monkeypatch.setattr(QMessageBox, "warning", record(buttons.Ok))
+    monkeypatch.setattr(QMessageBox, "information", record(buttons.Ok))
+    return shown
+
+
+@pytest.fixture
+def slow_analysis(monkeypatch):
+    """Replace the analysis with one that waits until the test calls set()."""
+    release = threading.Event()
+
+    def wait_then_return_one_note(project, progress=None):
+        release.wait(timeout=10)
+        project.notes = [Note(0.0, 0.5, 72)]
+
+    monkeypatch.setattr(
+        "vocalis_analyzer.gui.worker.run_analysis", wait_then_return_one_note
+    )
+    return release
+
+
+@pytest.mark.parametrize("how", ["escape", "close button"])
+def test_progress_window_stays_until_the_analysis_ends(
+    qtbot, dialogs, slow_analysis, how
+):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._set_project(Project(audio_path="song.wav"), None, dirty=False)
+    window.show()
+    window._start_analysis()
+    progress = window._progress
+    try:
+        if how == "escape":
+            qtbot.keyClick(progress, Qt.Key.Key_Escape)
+        else:
+            progress.close()
+        assert progress.isVisible()  # so the main window stays blocked
+        window.close()  # closing now would destroy the running thread
+        assert window.isVisible()
+    finally:
+        slow_analysis.set()
+        qtbot.waitUntil(window._thread.isFinished)
+    assert window._progress is None
+    assert QApplication.activeModalWidget() is None
+    assert [note.pitch for note in window.project.notes] == [72]
+
+
+@pytest.fixture
+def saved_window(qtbot, tmp_path, dialogs):
+    """An active window showing a saved project with three notes."""
+    path = tmp_path / "song.vocalis"
+    notes = [
+        Note(0.5, 1.0, 60, lyric="さ"),
+        Note(1.5, 2.0, 62, lyric="く"),
+        Note(2.5, 3.0, 64, lyric="ら"),
+    ]
+    save_project(Project(notes=notes), path)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._set_project(load_project(path), path, dirty=False)
+    with qtbot.waitActive(window):
+        window.show()
+    return window
+
+
+def type_in_cell(window, row, column, text):
+    """Open a table cell and type into it, without pressing Enter."""
+    index = window.table_model.index(row, column)
+    window.table.setCurrentIndex(index)
+    window.table.edit(index)
+    window.table.viewport().findChild(QLineEdit).setText(text)
+
+
+def type_tempo(window, qtbot, text):
+    """Type into the tempo field, without pressing Enter."""
+    tempo = window.music_bar.tempo
+    tempo.setFocus()
+    tempo.selectAll()
+    qtbot.keyClicks(tempo, text)
+
+
+def test_saving_includes_a_lyric_still_being_typed(saved_window):
+    type_in_cell(saved_window, 1, COL_LYRIC, "み")
+    assert saved_window.save()
+    assert load_project(saved_window.project_path).notes[1].lyric == "み"
+    assert not saved_window.dirty
+
+
+def test_saving_includes_a_tempo_still_being_typed(saved_window, qtbot):
+    type_tempo(saved_window, qtbot, "101")
+    assert saved_window.save()
+    assert load_project(saved_window.project_path).tempo_bpm == 101.0
+    assert not saved_window.dirty
+
+
+def test_saving_reports_an_invalid_value_still_being_typed(saved_window, dialogs):
+    type_in_cell(saved_window, 1, COL_START, "soon")
+    assert saved_window.save()
+    assert "'soon' is not a time" in dialogs[0]
+    assert load_project(saved_window.project_path).notes[1].start == 1.5
+
+
+def test_exporting_includes_a_lyric_still_being_typed(
+    saved_window, tmp_path, monkeypatch
+):
+    target = tmp_path / "out.vsqx"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(target), ""))
+    type_in_cell(saved_window, 1, COL_LYRIC, "み")
+    saved_window.export()
+    assert ">み<" in target.read_text(encoding="utf-8")
+
+
+def test_closing_asks_about_a_value_still_being_typed(saved_window, qtbot, dialogs):
+    type_tempo(saved_window, qtbot, "101")
+    saved_window.close()
+    assert dialogs == ["Do you want to save your changes first?"]
+
+
+def test_lyrics_go_to_the_selected_note_after_saving(saved_window):
+    saved_window.table.selectRow(1)
+    assert saved_window.save()
+    assert saved_window._selected_rows() == [1]
+    saved_window.apply_lyrics(["み"])
+    assert [n.lyric for n in saved_window.project.notes] == ["さ", "み", "ら"]
+
+
+def test_changing_the_tempo_keeps_the_selection(saved_window):
+    saved_window.table.selectRow(1)
+    saved_window.music_bar.tempo.setValue(101.0)
+    assert saved_window._selected_rows() == [1]
+    assert saved_window.piano_roll._selected_row == 1
+    assert saved_window.waveform._highlight == (1.5, 2.0)
+
+
+def test_deleting_a_note_clears_the_selection(saved_window):
+    # the rows move up, so row 1 is now a different note
+    saved_window.table.selectRow(1)
+    saved_window.delete_notes()
+    assert saved_window._selected_rows() == []
+    assert saved_window.piano_roll._selected_row is None
+    assert saved_window.waveform._highlight is None
+
+
+def test_clicking_empty_space_deselects_the_note(saved_window, qtbot):
+    roll, left = saved_window.piano_roll, Qt.MouseButton.LeftButton
+    qtbot.mouseClick(roll.viewport(), left, pos=view_point(roll, 1.7, 62))
+    assert saved_window._selected_rows() == [1]
+    qtbot.mouseClick(roll.viewport(), left, pos=view_point(roll, 4.5, 64))
+    assert saved_window._selected_rows() == []
+    assert saved_window.waveform._highlight is None
+    saved_window.delete_notes()  # nothing is selected, so nothing is deleted
+    assert len(saved_window.project.notes) == 3
+
+
+def test_opening_a_damaged_project_keeps_the_current_one(
+    saved_window, tmp_path, monkeypatch, dialogs
+):
+    data = json.loads(saved_window.project_path.read_text(encoding="utf-8"))
+    data["notes"][0]["pitch"] = 60.0  # valid JSON, but not a valid MIDI number
+    damaged = tmp_path / "damaged.vocalis"
+    damaged.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(damaged), ""))
+    saved_window.open_project()
+    assert "damaged or incomplete" in dialogs[0]
+    assert saved_window.project_path.name == "song.vocalis"
+    assert len(saved_window.project.notes) == 3
