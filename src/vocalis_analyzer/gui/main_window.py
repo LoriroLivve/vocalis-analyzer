@@ -6,9 +6,11 @@ from PySide6.QtCore import Qt, QThread, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -23,8 +25,9 @@ from PySide6.QtWidgets import (
 from vocalis_analyzer.core.audio import AudioError, is_silent, load_audio
 from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.export_common import ExportError
+from vocalis_analyzer.core.lyrics import lyric_targets
 from vocalis_analyzer.core.model import Note, Project
-from vocalis_analyzer.core.notes import is_low_confidence
+from vocalis_analyzer.core.notes import is_low_confidence, midi_to_name
 from vocalis_analyzer.core.pipeline import export_project
 from vocalis_analyzer.core.project_io import (
     PROJECT_EXTENSION,
@@ -33,6 +36,7 @@ from vocalis_analyzer.core.project_io import (
     missing_audio,
     save_project,
 )
+from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.music_settings import MusicSettingsBar
 from vocalis_analyzer.gui.note_table import NoteTableModel
 from vocalis_analyzer.gui.piano_roll import PianoRollView
@@ -113,6 +117,7 @@ class MainWindow(QMainWindow):
         self.piano_roll.seek_requested.connect(self.player.seek)
         self.piano_roll.note_edited.connect(self._on_roll_edit, type=queued)
         self.piano_roll.add_requested.connect(self._on_roll_add, type=queued)
+        self.piano_roll.lyric_edit_requested.connect(self._edit_note_lyric, type=queued)
         self.music_bar.changed.connect(self._on_music_settings_changed)
         self.music_bar.use_playhead_requested.connect(self._on_use_playhead)
 
@@ -178,6 +183,18 @@ class MainWindow(QMainWindow):
             keys.Delete,
             "Delete the selected notes (you can undo this)",
         )
+        self.lyrics_action = self._action(
+            "Enter Lyrics...",
+            self.enter_lyrics,
+            QKeySequence("Ctrl+L"),
+            "Type a lyric line; its syllables go to the notes in order",
+        )
+        self.clear_lyrics_action = self._action(
+            "Clear Lyrics",
+            self.clear_lyrics,
+            None,
+            "Remove the lyrics of the selected notes",
+        )
         self.play_action = self._action(
             "Play", self.toggle_playback, QKeySequence("Space"), "Play or pause"
         )
@@ -217,6 +234,8 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.add_note_action)
         edit_menu.addAction(self.delete_action)
+        edit_menu.addAction(self.lyrics_action)
+        edit_menu.addAction(self.clear_lyrics_action)
         edit_menu.addAction(self.snap_action)
 
         playback_menu = self.menuBar().addMenu("&Playback")
@@ -238,6 +257,7 @@ class MainWindow(QMainWindow):
             self.redo_action,
             self.add_note_action,
             self.delete_action,
+            self.lyrics_action,
             self.snap_action,
         ):
             toolbar.addAction(action)
@@ -280,6 +300,8 @@ class MainWindow(QMainWindow):
         self.undo_action.setToolTip(f"Undo: {self.editor.undo_text() or 'nothing'}")
         self.redo_action.setToolTip(f"Redo: {self.editor.redo_text() or 'nothing'}")
         self.delete_action.setEnabled(bool(notes))
+        self.lyrics_action.setEnabled(bool(notes))
+        self.clear_lyrics_action.setEnabled(bool(notes))
         has_audio = self._audio is not None
         self.play_action.setEnabled(has_audio)
         self.stop_action.setEnabled(has_audio)
@@ -296,8 +318,9 @@ class MainWindow(QMainWindow):
             hint = (
                 "Step 3: Set the tempo and beat 1 so the bar lines match the song. "
                 "Check the notes against the black pitch curve; orange notes are "
-                "uncertain. Drag to move, drag the right edge to resize, "
-                "double-click to add. Then Save or Export."
+                "uncertain. Drag to move, drag the right edge to resize. "
+                "Double-click a note for its lyric, or use Enter Lyrics for a whole "
+                "line. Then Save or Export."
             )
         self.hint.setText(hint)
 
@@ -530,6 +553,51 @@ class MainWindow(QMainWindow):
 
     def _on_use_playhead(self) -> None:
         self.music_bar.set_first_beat(self.player.position)
+
+    def enter_lyrics(self) -> None:
+        targets = lyric_targets(self._selected_rows(), len(self.project.notes))
+        if not targets:
+            self.statusBar().showMessage("Analyze or add notes first.", 5000)
+            return
+        dialog = LyricsDialog(len(targets), self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.apply_lyrics(dialog.syllables())
+
+    def apply_lyrics(self, syllables: list[str]) -> None:
+        """Give syllables to the target notes (see lyric_targets) as one undo step."""
+        targets = lyric_targets(self._selected_rows(), len(self.project.notes))
+        assigned, left_over = self.editor.set_lyrics(targets, syllables)
+        if not assigned:
+            return
+        self._after_edit(targets[0])
+        self.statusBar().showMessage(f"Lyrics added to {assigned} notes.", 5000)
+        if left_over:
+            self._show_error(
+                "Not enough notes",
+                f"{left_over} syllable(s) did not fit because there were not enough "
+                "notes. Add notes, or select more notes, and enter the rest.",
+            )
+
+    def clear_lyrics(self) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            self.statusBar().showMessage("Select the notes to clear first.", 5000)
+            return
+        self.editor.set_lyrics(rows, [""] * len(rows))
+        self._after_edit(rows[0])
+
+    def _edit_note_lyric(self, row: int) -> None:
+        note = self.project.notes[row]
+        text, ok = QInputDialog.getText(
+            self,
+            "Lyric",
+            f"Lyric for {midi_to_name(note.pitch)} at {note.start:.2f} s:",
+            text=note.lyric,
+        )
+        if ok:
+            self._after_edit(
+                self.editor.update_note(row, "Edit lyric", lyric=text.strip())
+            )
 
     # ----- analysis ----------------------------------------------------------
 

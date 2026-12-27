@@ -11,6 +11,7 @@ from vocalis_analyzer.core.model import (
     Project,
     TimeSignature,
 )
+from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.main_window import MainWindow
 from vocalis_analyzer.gui.music_settings import MusicSettingsBar
 from vocalis_analyzer.gui.note_table import NoteTableModel
@@ -23,6 +24,38 @@ from vocalis_analyzer.gui.piano_roll import (
 from vocalis_analyzer.gui.player import format_time
 from vocalis_analyzer.gui.waveform_view import WaveformView
 from vocalis_analyzer.gui.worker import AnalysisWorker
+
+
+def test_lyrics_dialog_previews_syllables(qtbot):
+    dialog = LyricsDialog(note_count=2)
+    qtbot.addWidget(dialog)
+    ok = dialog.buttons.button(dialog.buttons.StandardButton.Ok)
+    assert not ok.isEnabled()
+    dialog.text.setPlainText("きゃりー")
+    assert dialog.syllables() == ["きゃ", "り", "ー"]
+    assert "3 syllables for 2 notes" in dialog.preview.text()
+    assert "will not fit" in dialog.preview.text()
+    assert ok.isEnabled()
+
+
+def test_window_applies_lyrics_from_selected_note(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    notes = [Note(i * 0.5, i * 0.5 + 0.5, 60) for i in range(4)]
+    window._set_project(Project(notes=notes), None, dirty=False)
+    window.table.selectRow(1)
+    window.apply_lyrics(["さ", "く", "ら"])
+    assert [n.lyric for n in window.project.notes] == ["", "さ", "く", "ら"]
+    window.undo()
+    assert [n.lyric for n in window.project.notes] == ["", "", "", ""]
+
+
+def test_piano_roll_double_click_on_note_requests_lyric(roll, qtbot):
+    with qtbot.waitSignal(roll.lyric_edit_requested) as blocker:
+        qtbot.mouseDClick(
+            roll.viewport(), Qt.MouseButton.LeftButton, pos=view_point(roll, 1.2, 64)
+        )
+    assert blocker.args == [1]
 
 
 def make_model(notes):

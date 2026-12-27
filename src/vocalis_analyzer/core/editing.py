@@ -113,6 +113,20 @@ class NoteEditor:
         kept = [copy.copy(n) for i, n in enumerate(self.notes) if i not in drop]
         self._commit(description, kept)
 
+    def set_lyrics(self, rows: list[int], syllables: list[str]) -> tuple[int, int]:
+        """Give syllables to rows in order, as one undo step.
+
+        Returns (number assigned, number left over because there were too few rows).
+        """
+        pairs = list(zip(rows, syllables, strict=False))  # stops at the shorter list
+        if not pairs:
+            return 0, len(syllables)
+        notes = self._copy_notes()
+        for row, syllable in pairs:
+            notes[row] = replace(notes[row], lyric=syllable)
+        self._commit("Enter lyrics", notes)
+        return len(pairs), len(syllables) - len(pairs)
+
     # ----- helpers -----------------------------------------------------------
 
     def _copy_notes(self) -> list[Note]:

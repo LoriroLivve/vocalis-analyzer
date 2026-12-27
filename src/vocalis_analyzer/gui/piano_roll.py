@@ -97,6 +97,7 @@ class PianoRollView(QGraphicsView):
     note_edited = Signal(int, float, float, int, str)  # row, start, end, pitch, what
     add_requested = Signal(float, int)  # start seconds, pitch
     seek_requested = Signal(float)  # seconds
+    lyric_edit_requested = Signal(int)  # row
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -314,7 +315,11 @@ class PianoRollView(QGraphicsView):
         self.note_edited.emit(drag.item.row, start, end, pitch, what)
 
     def mouseDoubleClickEvent(self, event) -> None:
-        if self.project is None or self._item_at(event) is not None:
+        if self.project is None:
+            return
+        item = self._item_at(event)
+        if item is not None:
+            self.lyric_edit_requested.emit(item.row)
             return
         scene_pos = self._scene_pos(event)
         start = max(0.0, self._seconds(scene_pos.x()))
