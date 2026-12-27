@@ -82,8 +82,8 @@ class VsqxReport:
         if self.unsupported_lyrics:
             examples = ", ".join(self.unsupported_lyrics[:5])
             messages.append(
-                f"{len(self.unsupported_lyrics)} lyric(s) are not Japanese kana and "
-                f"will be sung as 'a' (for example: {examples}). VSQX export "
+                f"{len(self.unsupported_lyrics)} lyric(s) are not supported Japanese "
+                f"kana and will be sung as 'a' (for example: {examples}). VSQX export "
                 "currently supports Japanese lyrics only."
             )
         return messages

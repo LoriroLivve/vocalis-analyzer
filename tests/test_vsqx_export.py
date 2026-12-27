@@ -124,6 +124,19 @@ def test_long_vowel_uses_previous_vowel(tmp_path):
     assert [v[4] for v in note_values(root)] == ["k M", "M"]
 
 
+def test_lengthened_vowel_is_exported_without_a_warning(tmp_path):
+    project = Project(notes=[Note(0.0, 0.5, 60, lyric="ねぇ")])
+    root, report, _ = export(tmp_path, project)
+    assert [(v[3], v[4]) for v in note_values(root)] == [("ねぇ", "n e")]
+    assert report.warnings() == []
+
+
+def test_unsupported_kana_is_described_correctly(tmp_path):
+    project = Project(notes=[Note(0.0, 0.5, 60, lyric="くぁ")])
+    _, report, _ = export(tmp_path, project)
+    assert "not supported Japanese kana" in report.warnings()[0]
+
+
 def test_empty_and_unsupported_lyrics(tmp_path):
     project = Project(notes=[Note(0.0, 0.5, 60), Note(0.5, 1.0, 62, lyric="la")])
     root, report, _ = export(tmp_path, project)

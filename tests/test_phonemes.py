@@ -88,6 +88,32 @@ def test_long_vowel_repeats_previous_vowel():
     assert lyric_to_phonemes("ー", None) is None
 
 
+@pytest.mark.parametrize(
+    "lyric, phonemes",
+    [
+        ("ねぇ", "n e"),
+        ("あぁ", "a"),
+        ("もぉ", "m o"),
+        ("うぅ", "M"),
+        ("りぃ", "4' i"),
+        ("きゃぁ", "k' a"),
+        ("ねぇぇ", "n e"),
+        ("ネェ", "n e"),
+    ],
+)
+def test_small_vowel_lengthens_the_same_vowel(lyric, phonemes):
+    assert lyric_to_phonemes(lyric, None) == phonemes
+
+
+def test_small_vowel_with_another_vowel_is_not_guessed():
+    assert lyric_to_phonemes("くぁ", None) is None  # a new sound, not a longer く
+    assert lyric_to_phonemes("ふぁ", None) == "p\\ a"  # a known combination
+
+
+def test_empty_lyric_has_no_phonemes():
+    assert lyric_to_phonemes("", None) is None
+
+
 def test_unsupported_lyrics():
     for lyric in ("la", "hello", "你", "さく", "っ"):
         assert lyric_to_phonemes(lyric, None) is None

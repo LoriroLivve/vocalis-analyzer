@@ -78,6 +78,7 @@ def _build_table() -> dict[str, str]:
 
 
 JAPANESE_PHONEMES = _build_table()
+SMALL_VOWELS = "ぁぃぅぇぉ"  # same order as VOWELS
 DEFAULT_LYRIC = "あ"
 DEFAULT_PHONEMES = "a"
 
@@ -96,11 +97,16 @@ def is_small_tsu(lyric: str) -> bool:
 def lyric_to_phonemes(lyric: str, previous_vowel: str | None) -> str | None:
     """Phonemes for one note's lyric, or None if it is not supported.
 
-    ー (long vowel mark) repeats the previous note's vowel.
+    ー (long vowel mark) repeats the previous note's vowel. A small vowel that
+    repeats the vowel before it (ねぇ, あぁ) only makes that sound longer.
     """
     kana = to_hiragana(lyric.strip())
     if kana == "ー":
         return previous_vowel
+    if len(kana) > 1 and kana not in JAPANESE_PHONEMES and kana[-1] in SMALL_VOWELS:
+        base = lyric_to_phonemes(kana[:-1], None)
+        if base and vowel_of(base) == VOWELS[SMALL_VOWELS.index(kana[-1])]:
+            return base
     return JAPANESE_PHONEMES.get(kana)
 
 
