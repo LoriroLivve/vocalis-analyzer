@@ -23,6 +23,7 @@ from vocalis_analyzer.core.model import (
 
 SPLIT_SEMITONES = 0.7
 LOW_CONFIDENCE = 0.7
+NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 
 def hz_to_midi(freq):
@@ -92,3 +93,8 @@ def _split_by_pitch(pitch: np.ndarray) -> list[tuple[int, int]]:
         total += float(pitch[i])
     segments.append((seg_start, len(pitch)))
     return segments
+
+
+def midi_to_name(pitch: int) -> str:
+    """MIDI number to note name: 60 -> 'C4' (middle C), 69 -> 'A4'."""
+    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 1}"

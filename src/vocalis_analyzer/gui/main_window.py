@@ -1,0 +1,394 @@
+"""Main window: Import -> Analyze -> Review -> (Correct) -> Export."""
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, Slot
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QHeaderView,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QProgressDialog,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from vocalis_analyzer.core.audio import AudioError, is_silent, load_audio
+from vocalis_analyzer.core.export_common import ExportError
+from vocalis_analyzer.core.model import Project
+from vocalis_analyzer.core.notes import is_low_confidence
+from vocalis_analyzer.core.pipeline import export_project
+from vocalis_analyzer.core.project_io import (
+    PROJECT_EXTENSION,
+    ProjectError,
+    load_project,
+    missing_audio,
+    save_project,
+)
+from vocalis_analyzer.gui.note_table import NoteTableModel
+from vocalis_analyzer.gui.worker import AnalysisWorker
+
+APP_NAME = "Vocalis Analyzer"
+AUDIO_FILTER = "Audio files (*.wav *.flac *.mp3);;All files (*)"
+PROJECT_FILTER = f"Vocalis project (*{PROJECT_EXTENSION})"
+MIDI_FILTER = "MIDI file (*.mid)"
+Yes = QMessageBox.StandardButton.Yes
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.project = Project()
+        self.project_path: Path | None = None
+        self.dirty = False
+        self._thread: QThread | None = None
+        self._worker: AnalysisWorker | None = None
+        self._progress: QProgressDialog | None = None
+
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet("font-size: 15px; font-weight: bold; padding: 6px;")
+        self.info = QLabel()
+        self.table_model = NoteTableModel(self)
+        self.table = QTableView()
+        self.table.setModel(self.table_model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.addWidget(self.hint)
+        layout.addWidget(self.info)
+        layout.addWidget(self.table)
+        self.setCentralWidget(central)
+
+        self._create_actions()
+        self.resize(1000, 700)
+        self._refresh()
+
+    # ----- setup -------------------------------------------------------------
+
+    def _action(self, text, slot, shortcut=None, tip=""):
+        action = QAction(text, self)
+        action.triggered.connect(slot)
+        if shortcut is not None:
+            action.setShortcut(shortcut)
+        action.setToolTip(tip)
+        action.setStatusTip(tip)
+        return action
+
+    def _create_actions(self) -> None:
+        keys = QKeySequence.StandardKey
+        self.new_action = self._action(
+            "&New Project", self.new_project, keys.New, "Start a new, empty project"
+        )
+        self.open_action = self._action(
+            "&Open Project...", self.open_project, keys.Open, "Open a saved project"
+        )
+        self.save_action = self._action(
+            "&Save", self.save, keys.Save, "Save notes, lyrics and settings"
+        )
+        self.save_as_action = self._action(
+            "Save &As...", self.save_as, keys.SaveAs, "Save under a new name"
+        )
+        self.import_action = self._action(
+            "Import Audio...",
+            self.import_audio,
+            QKeySequence("Ctrl+I"),
+            "Choose an isolated vocal recording (WAV, FLAC or MP3)",
+        )
+        self.analyze_action = self._action(
+            "Analyze",
+            self.analyze,
+            QKeySequence("F5"),
+            "Detect the sung notes automatically",
+        )
+        self.export_action = self._action(
+            "Export...",
+            self.export,
+            QKeySequence("Ctrl+E"),
+            "Export the notes as a MIDI file",
+        )
+        self.quit_action = self._action("&Quit", self.close, keys.Quit)
+
+        file_menu = self.menuBar().addMenu("&File")
+        for action in (
+            self.new_action,
+            self.open_action,
+            self.save_action,
+            self.save_as_action,
+        ):
+            file_menu.addAction(action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.import_action)
+        file_menu.addAction(self.export_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.quit_action)
+
+        toolbar = self.addToolBar("Workflow")
+        toolbar.setMovable(False)
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        toolbar.addAction(self.import_action)
+        toolbar.addAction(self.analyze_action)
+        toolbar.addAction(self.export_action)
+        toolbar.addSeparator()
+        toolbar.addAction(self.save_action)
+
+    # ----- state -------------------------------------------------------------
+
+    def _set_project(self, project: Project, path: Path | None, dirty: bool):
+        self.project = project
+        self.project_path = path
+        self.dirty = dirty
+        self._refresh()
+
+    def _refresh(self) -> None:
+        """Update title, hint, info line, table and enabled actions."""
+        name = self.project_path.name if self.project_path else "Untitled"
+        self.setWindowTitle(f"{name}{'*' if self.dirty else ''} - {APP_NAME}")
+
+        notes = self.project.notes
+        audio_ok = self.project.audio_path is not None and not missing_audio(
+            self.project
+        )
+        self.analyze_action.setEnabled(audio_ok)
+        self.export_action.setEnabled(bool(notes))
+        self.table_model.set_notes(notes)
+
+        if not audio_ok and not notes:
+            hint = "Step 1: Import an isolated vocal recording (singing only)."
+        elif not notes:
+            hint = "Step 2: Click Analyze to detect the sung notes."
+        else:
+            hint = (
+                "Step 3: Review the notes. Yellow rows are uncertain, so check "
+                "them by ear. Then Save or Export."
+            )
+        self.hint.setText(hint)
+
+        if self.project.audio_path is None:
+            audio = "none"
+        else:
+            audio = Path(self.project.audio_path).name
+            if not audio_ok:
+                audio += " (file not found)"
+        low = sum(is_low_confidence(n) for n in notes)
+        self.info.setText(
+            f"Audio: {audio}   |   Notes: {len(notes)} ({low} uncertain)"
+            f"   |   Tempo: {self.project.tempo_bpm:g} BPM"
+        )
+
+    def _show_error(self, title: str, message: str) -> None:
+        QMessageBox.warning(self, title, message)
+
+    def _confirm_discard(self) -> bool:
+        """Ask to save unsaved changes. Return False if the user cancels."""
+        if not self.dirty:
+            return True
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self,
+            "Unsaved changes",
+            "Do you want to save your changes first?",
+            buttons.Save | buttons.Discard | buttons.Cancel,
+            buttons.Save,
+        )
+        if answer == buttons.Save:
+            return self.save()
+        return answer == buttons.Discard
+
+    def _default_path(self, suffix: str) -> Path:
+        if self.project_path is not None:
+            return self.project_path.with_suffix(suffix)
+        if self.project.audio_path is not None:
+            return Path(self.project.audio_path).with_suffix(suffix)
+        return Path.home() / f"untitled{suffix}"
+
+    # ----- file actions ------------------------------------------------------
+
+    def new_project(self) -> None:
+        if self._confirm_discard():
+            self._set_project(Project(), None, dirty=False)
+
+    def import_audio(self) -> None:
+        if not self._confirm_discard():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import vocal recording", "", AUDIO_FILTER
+        )
+        if not path:
+            return
+        try:
+            audio = load_audio(path)
+        except AudioError as exc:
+            self._show_error("Could not import audio", str(exc))
+            return
+        self._set_project(
+            Project(audio_path=str(Path(path).resolve())), None, dirty=True
+        )
+        if is_silent(audio):
+            self._show_error(
+                "Silent recording",
+                "This recording seems to be silent. Check that you chose the "
+                "right file.",
+            )
+        else:
+            self.statusBar().showMessage(
+                f"Imported {Path(path).name} ({audio.duration:.1f} s).", 5000
+            )
+
+    def open_project(self) -> None:
+        if not self._confirm_discard():
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Open project", "", PROJECT_FILTER)
+        if not path:
+            return
+        try:
+            project = load_project(path)
+        except ProjectError as exc:
+            self._show_error("Could not open project", str(exc))
+            return
+        self._set_project(project, Path(path), dirty=False)
+        if missing_audio(project):
+            self._locate_missing_audio()
+
+    def _locate_missing_audio(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Audio file not found",
+            f"The recording used by this project was not found:\n"
+            f"{self.project.audio_path}\n\n"
+            "Your notes and lyrics are safe. Locate the audio file now?",
+        )
+        if answer != Yes:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Locate audio", "", AUDIO_FILTER)
+        if path:
+            self.project.audio_path = str(Path(path).resolve())
+            self.dirty = True
+            self._refresh()
+
+    def save(self) -> bool:
+        if self.project_path is None:
+            return self.save_as()
+        return self._write(self.project_path)
+
+    def save_as(self) -> bool:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save project",
+            str(self._default_path(PROJECT_EXTENSION)),
+            PROJECT_FILTER,
+        )
+        if not path:
+            return False
+        path = Path(path)
+        if path.suffix.lower() != PROJECT_EXTENSION:
+            path = path.with_name(path.name + PROJECT_EXTENSION)
+        return self._write(path)
+
+    def _write(self, path: Path) -> bool:
+        try:
+            save_project(self.project, path)
+        except ProjectError as exc:
+            self._show_error("Could not save", str(exc))
+            return False
+        self.project_path = path
+        self.dirty = False
+        self._refresh()
+        self.statusBar().showMessage(f"Saved {path.name}", 5000)
+        return True
+
+    def export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export", str(self._default_path(".mid")), MIDI_FILTER
+        )
+        if not path:
+            return
+        path = Path(path)
+        if not path.suffix:
+            path = path.with_suffix(".mid")
+        try:
+            export_project(self.project, path)
+        except ExportError as exc:
+            self._show_error("Export failed", str(exc))
+            return
+        self.statusBar().showMessage(f"Exported {path.name}", 5000)
+
+    # ----- analysis ----------------------------------------------------------
+
+    def analyze(self) -> None:
+        if self.project.notes:
+            answer = QMessageBox.question(
+                self,
+                "Analyze again?",
+                "Analyzing again replaces all current notes and lyrics. Continue?",
+            )
+            if answer != Yes:
+                return
+
+        self._progress = QProgressDialog("Analyzing the singing...", "", 0, 100, self)
+        self._progress.setWindowTitle(APP_NAME)
+        self._progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._progress.setCancelButton(None)
+        self._progress.setMinimumDuration(0)
+        self._progress.setValue(0)
+        self._progress.show()
+
+        self._thread = QThread(self)
+        self._worker = AnalysisWorker(self.project.audio_path, self.project.settings)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.finished.connect(self._on_analysis_finished)
+        self._worker.failed.connect(self._on_analysis_failed)
+        self._worker.finished.connect(self._thread.quit)
+        self._worker.failed.connect(self._thread.quit)
+        self._thread.finished.connect(self._worker.deleteLater)
+        self._thread.start()
+
+    def _close_progress(self) -> None:
+        if self._progress is not None:
+            self._progress.close()
+            self._progress = None
+
+    @Slot(float)
+    def _on_progress(self, fraction: float) -> None:
+        if self._progress is not None:
+            self._progress.setValue(int(fraction * 100))
+
+    @Slot(object)
+    def _on_analysis_finished(self, result: Project) -> None:
+        self._close_progress()
+        self.project.f0 = result.f0
+        self.project.notes = result.notes
+        self.dirty = True
+        self._refresh()
+        if result.notes:
+            self.statusBar().showMessage(f"Detected {len(result.notes)} notes.", 5000)
+        else:
+            QMessageBox.information(
+                self,
+                APP_NAME,
+                "No singing was detected. Make sure the file is an isolated "
+                "vocal recording without instruments.",
+            )
+
+    @Slot(str)
+    def _on_analysis_failed(self, message: str) -> None:
+        self._close_progress()
+        self._show_error("Analysis failed", message)
+
+    # ----- window ------------------------------------------------------------
+
+    def closeEvent(self, event) -> None:
+        if self._confirm_discard():
+            event.accept()
+        else:
+            event.ignore()

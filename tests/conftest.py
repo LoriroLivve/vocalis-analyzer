@@ -1,7 +1,10 @@
+import os
+
 import numpy as np
 import pytest
 import soundfile as sf
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 SAMPLE_RATE = 22050
 
 

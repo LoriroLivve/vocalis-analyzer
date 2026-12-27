@@ -2,7 +2,12 @@ import numpy as np
 import pytest
 
 from vocalis_analyzer.core.model import AnalysisSettings, F0Track
-from vocalis_analyzer.core.notes import extract_notes, hz_to_midi, is_low_confidence
+from vocalis_analyzer.core.notes import (
+    extract_notes,
+    hz_to_midi,
+    is_low_confidence,
+    midi_to_name,
+)
 
 FRAME = 0.01  # seconds per frame in hand-built tracks
 
@@ -98,3 +103,10 @@ def test_low_confidence_flag():
 )
 def test_no_notes_for_empty_or_unvoiced_tracks(frames):
     assert extract_notes(build_track(frames), AnalysisSettings()) == []
+
+
+@pytest.mark.parametrize(
+    "pitch, name", [(60, "C4"), (69, "A4"), (61, "C#4"), (48, "C3"), (0, "C-1")]
+)
+def test_midi_to_name(pitch, name):
+    assert midi_to_name(pitch) == name
