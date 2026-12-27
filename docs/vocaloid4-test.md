@@ -1,5 +1,7 @@
 # VOCALOID4 compatibility test
 
+**English** | [简体中文](zh-CN/vocaloid4-test.md) | [日本語](ja/vocaloid4-test.md)
+
 - Date: 2026-12-27
 - Editor: VOCALOID4 Editor 4.0.0.3 (Windows)
 - Voicebank: MIKU_V4X_Original_EVEC (Japanese)

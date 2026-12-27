@@ -1,5 +1,7 @@
 # Vocalis Analyzer
 
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+
 [![CI](https://github.com/LoriroLivve/vocalis-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/LoriroLivve/vocalis-analyzer/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)
@@ -121,9 +123,11 @@ vocalis-gui
 ---
 
 ## 4. Usage example
+
 **First time?** The app opens a short guide on its first launch (later: **F1**). With
 **Help → Open Demo Recording** you can try every step with a test recording before
 using your own.
+
 ### Desktop app
 1. **Import Audio** → choose an isolated vocal recording.
 2. **Analyze** → wait for the progress bar.
@@ -222,7 +226,8 @@ src/vocalis_analyzer/
 tests/             # pytest tests; tests/data/jp_reference.vsqx is a real VOCALOID4 file
 examples/          # demo recording generator for the usage example
 packaging/         # start script for the Windows app (PyInstaller)
-docs/              # test plan, VOCALOID4 test record, screenshots
+docs/              # test plan, VOCALOID4 test record, screenshots;
+                   # translations in docs/zh-CN/ and docs/ja/
 ```
 
 The `core` package never imports Qt, so all analysis and export logic is tested without a

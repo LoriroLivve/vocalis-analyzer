@@ -1,5 +1,7 @@
 # Test B — Beginner usability test
 
+**English** | [简体中文](zh-CN/usability-test.md) | [日本語](ja/usability-test.md)
+
 - Date: 2026-12-27
 - Participant: "J", no previous experience with Vocalis Analyzer or VOCALOID
 - Version: Windows app built from the release candidate

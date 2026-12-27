@@ -1,5 +1,7 @@
 # Test plan and evidence
 
+**English** | [简体中文](zh-CN/test-plan.md) | [日本語](ja/test-plan.md)
+
 How each acceptance test of the project's requirements (Tests A to E) is covered.
 The requirements document itself is not part of this repository, so each test is
 summarized in its heading here.
