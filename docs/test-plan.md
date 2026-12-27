@@ -1,12 +1,16 @@
 # Test plan and evidence
 
-How each acceptance test of the specification (Section 14) is covered.
+How each acceptance test of the project's requirements (Tests A to E) is covered.
+The requirements document itself is not part of this repository, so each test is
+summarized in its heading here.
 
 ## Test A — Non-AI core workflow
 - **Automated:** `tests/test_workflow.py` runs import → analysis → editing with
   undo/redo → lyrics → tempo and time signature → save → reopen → MIDI and VSQX export.
 - **GUI:** `tests/test_gui.py` covers the same steps through the window (offscreen).
 - **Manual:** checked with a 21-second isolated vocal sample (see below).
+- **Demo recording:** `tests/test_demo.py` checks that the built-in demo gives the
+  notes C3, E3 and G3 promised in the README.
 - **VOCALOID4:** exported VSQX opened and played in VOCALOID4 Editor 4.0.0.3,
   see [vocaloid4-test.md](vocaloid4-test.md).
 
@@ -46,3 +50,25 @@ How each acceptance test of the specification (Section 14) is covered.
   (about 3.5x faster than real time; the progress bar updates during analysis)
 - Editing (drag, resize, undo, lyrics) stays responsive with 555 notes: yes
 - Windows app (PyInstaller, onedir): 392 MB, starts without Python installed
+
+## Known gaps
+What the tests do not cover, or cover only partly:
+- **Transcription accuracy on real singing** is not measured systematically. The
+  automated tests use generated tones with known pitches; real singing was checked
+  with one recording (manual check and VOCALOID4 round trip). There is no labelled
+  dataset of real singing in the tests.
+- **Wide vibrato and repeated notes:** a vibrato wider than about 0.7 semitone can
+  split one sung note into several notes or drop short pieces, and two syllables
+  sung on the same pitch without a pause are merged into one note. This is a
+  limitation of pitch-only note detection (there is no onset detection); the user
+  corrects such notes by hand. It is listed under Limitations in the README.
+- **Audio output:** tests cover the playback logic (position, seeking, playing one
+  note) but not that sound actually reaches the speakers; this was checked by hand.
+- **Mouse editing:** moving, clicking and double-clicking notes are tested; resizing
+  by dragging and zooming were checked by hand only.
+- **Windows app and VOCALOID4:** the PyInstaller build is created and its tests run on
+  Windows in CI, but starting the app and opening exported files in VOCALOID4
+  (commercial software) were checked by hand.
+- **Platforms:** CI runs on Linux (Python 3.12 and 3.13) and Windows (release
+  workflow); macOS is not tested.
+- **Usability:** Test B was done with one participant.

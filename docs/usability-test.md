@@ -16,8 +16,8 @@
 
 ## What this showed
 The editing workflow itself is learnable without instructions, but a first-time
-user lacks an entry point: there were no first-launch instructions (required in
-the specification, section 7) and nothing to try without one's own recording.
+user lacks an entry point: there were no first-launch instructions (which the
+project requirements ask for) and nothing to try without one's own recording.
 
 ## Changes made after the test
 - **Help → Getting Started (F1):** short guide to the five steps and what an

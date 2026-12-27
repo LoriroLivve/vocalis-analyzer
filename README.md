@@ -200,7 +200,7 @@ uv build                                      # build the wheel and sdist into d
 pitch detection (with generated test tones), note extraction, editing and undo, lyrics,
 project files, MIDI and VSQX export (checked against a real VOCALOID4 file), the command
 line, the desktop window, autosave and recovery, and one end-to-end test of the whole
-workflow. How each acceptance test of the project specification is covered:
+workflow. How each acceptance test of the project requirements is covered:
 [docs/test-plan.md](docs/test-plan.md).
 
 **Continuous integration** (GitHub Actions):
@@ -240,11 +240,16 @@ display, and the command line and the desktop app share exactly the same code.
   MIKU V4X Original (change it in VOCALOID after opening).
 - **MIDI lyrics** are stored as UTF-8; some programs expect another encoding for Japanese.
 - Notes are an **approximation** to correct by ear, not a perfect transcription.
+- **Wide vibrato and repeated notes:** a vibrato wider than about 0.7 semitone can split
+  one sung note into several or drop short pieces, and two syllables sung on the same
+  pitch without a pause become one note. Fix these by hand: resize the note and add the
+  missing one (double-click in the piano roll).
 - Analysis cannot be cancelled once started (about 1 minute for a 3–4 minute recording on a
   laptop CPU).
 - Only one autosave slot: running two copies of the app at once shares the recovery file.
 - The export contains notes and lyrics, not a finished mix: the VOCALOID rendering sounds
   drier and plainer than a produced original until you add expression and effects.
+
 ### Planned after the course
 Optional AI features (vocal separation, lyric recognition, better pitch tracking) as
 separately installable extras, Chinese and English lyrics, vibrato and expression export.

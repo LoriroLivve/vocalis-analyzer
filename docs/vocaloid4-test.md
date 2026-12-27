@@ -24,7 +24,6 @@ compared with the original vocal sample:
 - Pitch follows the original melody with no key shift; average difference about
   1/3 semitone (steady notes versus the singer's continuous pitch).
 - Duration (about 21 s of singing) and phrase positions match.
-- A speech-recognition model recognized the same lyrics in both versions.
 - Expected differences, not exported by design: brightness and loudness (voice
   parameters and mixing), reverb, and vibrato. The leading silence comes from
   VOCALOID's four pre-measures.
