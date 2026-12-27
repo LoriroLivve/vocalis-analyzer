@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument(
         "-o", "--output", type=Path, help="project file (default: next to the audio)"
     )
+    analyze.add_argument(
+        "--overwrite", action="store_true", help="replace an existing project file"
+    )
     analyze.add_argument("--tempo", type=float, default=120.0, help="tempo in BPM")
     analyze.add_argument(
         "--first-beat", type=float, default=0.0, help="time of beat 1, in seconds"
@@ -109,6 +112,11 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         ),
     )
     output = args.output or args.audio.with_suffix(PROJECT_EXTENSION)
+    if output.exists() and not args.overwrite:
+        raise ProjectError(
+            f"{output} already exists and may contain your edits. Use -o to choose "
+            "another file name, or --overwrite to replace it."
+        )
     try:
         run_analysis(project, progress=_print_progress)
     finally:
@@ -128,7 +136,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 def cmd_export(args: argparse.Namespace) -> int:
     project = load_project(args.project)
     warnings = export_project(project, args.output)
-    print(f"Exported {len(project.notes)} notes to {args.output}")
+    print(f"Exported to {args.output}")
     for warning in warnings:
         print(f"Warning: {warning}")
     return 0

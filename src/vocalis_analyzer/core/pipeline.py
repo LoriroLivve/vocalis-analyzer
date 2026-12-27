@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from vocalis_analyzer.core.audio import load_audio
-from vocalis_analyzer.core.export_common import ExportError
+from vocalis_analyzer.core.export_common import ExportError, notes_to_ticks
 from vocalis_analyzer.core.midi_export import export_midi
 from vocalis_analyzer.core.model import Project
 from vocalis_analyzer.core.notes import extract_notes
@@ -29,11 +29,19 @@ def export_project(project: Project, path: str | Path) -> list[str]:
     """Export by file extension. Returns warnings for the user (may be empty)."""
     suffix = Path(path).suffix.lower()
     if suffix in VSQX_EXTENSIONS:
-        return export_vsqx(project, path).warnings()
-    if suffix in MIDI_EXTENSIONS:
+        warnings = export_vsqx(project, path).warnings()
+    elif suffix in MIDI_EXTENSIONS:
         export_midi(project, path)
-        return []
-    raise ExportError(
-        f"Unsupported export format '{suffix}'. "
-        "Use .vsqx for VOCALOID4 or .mid for a MIDI file."
-    )
+        warnings = []
+    else:
+        raise ExportError(
+            f"Unsupported export format '{suffix}'. "
+            "Use .vsqx for VOCALOID4 or .mid for a MIDI file."
+        )
+    dropped = len(project.notes) - len(notes_to_ticks(project))
+    if dropped:
+        warnings.append(
+            f"{dropped} note(s) were not exported because another note starts at the "
+            "same time. Move or delete one of them and export again."
+        )
+    return warnings
