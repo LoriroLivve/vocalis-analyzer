@@ -4,7 +4,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from vocalis_analyzer.core.audio import AudioError
 from vocalis_analyzer.core.model import AnalysisSettings, Project
-from vocalis_analyzer.core.pipeline import run_analysis
+from vocalis_analyzer.core.pipeline import OUT_OF_MEMORY_MESSAGE, run_analysis
 from vocalis_analyzer.core.pitch import AnalysisError
 
 
@@ -27,7 +27,9 @@ class AnalysisWorker(QObject):
             run_analysis(project, progress=self.progress.emit)
         except (AudioError, AnalysisError) as exc:
             self.failed.emit(str(exc))
-        except Exception as exc:  # report unexpected bugs instead of dying silently
+        except MemoryError:
+            self.failed.emit(OUT_OF_MEMORY_MESSAGE)
+        except Exception as exc:
             self.failed.emit(f"Unexpected error during analysis: {exc}")
         else:
             self.finished.emit(project)

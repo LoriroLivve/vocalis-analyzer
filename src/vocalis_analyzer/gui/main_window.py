@@ -864,6 +864,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self._progress is not None:
+            self.statusBar().showMessage(
+                "Please wait until the analysis finishes.", 5000
+            )
             event.ignore()  # the analysis thread is still running
         elif self._confirm_discard():
             self.player.stop()

@@ -454,6 +454,20 @@ def test_no_recovery_question_when_nothing_to_recover(qtbot, tmp_path):
     assert not window.dirty
 
 
+def test_worker_reports_out_of_memory(make_sine, write_audio, qtbot, monkeypatch):
+    path = write_audio("vocal.wav", make_sine(220, 1.0))
+
+    def no_memory(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr("vocalis_analyzer.gui.worker.run_analysis", no_memory)
+    worker = AnalysisWorker(str(path), AnalysisSettings())
+    errors = []
+    worker.failed.connect(errors.append)
+    worker.run()
+    assert "not enough memory" in errors[0]
+
+
 @pytest.fixture
 def dialogs(monkeypatch):
     """Record message boxes instead of showing them; questions get 'Discard'."""

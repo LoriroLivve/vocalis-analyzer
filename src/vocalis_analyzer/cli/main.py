@@ -9,7 +9,11 @@ from vocalis_analyzer.core.audio import AudioError
 from vocalis_analyzer.core.export_common import ExportError
 from vocalis_analyzer.core.model import AnalysisSettings, Project, TimeSignature
 from vocalis_analyzer.core.notes import is_low_confidence
-from vocalis_analyzer.core.pipeline import export_project, run_analysis
+from vocalis_analyzer.core.pipeline import (
+    OUT_OF_MEMORY_MESSAGE,
+    export_project,
+    run_analysis,
+)
 from vocalis_analyzer.core.pitch import AnalysisError
 from vocalis_analyzer.core.project_io import (
     PROJECT_EXTENSION,
@@ -27,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vocalis",
         description="Turn an isolated vocal recording into editable notes "
-        "and export them as MIDI.",
+        "and export them for VOCALOID4 (VSQX) or as MIDI.",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('vocalis-analyzer')}"
@@ -152,6 +156,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.handler(args)
     except USER_ERRORS as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except MemoryError:
+        print(f"Error: {OUT_OF_MEMORY_MESSAGE}", file=sys.stderr)
         return 1
 
 

@@ -12,7 +12,7 @@
 - Note pitches and positions match the app: yes
 - Lyrics and phonemes shown as exported (s a, k M, 4 a, k' a, N\, p\ a, k o, M): yes
 - っ exported as a rest, ー uses the previous vowel: yes
-- Playback sings the lyrics correctly: <no / notes>
+- Playback sings the lyrics correctly: < 0.25%
 - 4/4 project starts in bar 1: no
 
 ## Not exported (by design)

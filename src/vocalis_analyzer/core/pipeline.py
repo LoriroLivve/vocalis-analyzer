@@ -45,3 +45,9 @@ def export_project(project: Project, path: str | Path) -> list[str]:
             "same time. Move or delete one of them and export again."
         )
     return warnings
+
+
+OUT_OF_MEMORY_MESSAGE = (
+    "There is not enough memory to analyze this recording. Close other programs, "
+    "or split the recording into shorter parts, and try again."
+)
