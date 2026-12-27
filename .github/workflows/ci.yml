@@ -11,20 +11,55 @@ permissions:
 
 jobs:
   checks:
+    name: Lint and test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
       - name: Install Qt system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
-            libva2 libva-drm2 libva-x11-2 libvdpau1 libpulse0
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 \
+            libdbus-1-3 libva2 libva-drm2 libva-x11-2 libvdpau1 libpulse0
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --python ${{ matrix.python-version }}
       - name: Lint
         run: uv run --no-sync ruff check .
       - name: Check formatting
         run: uv run --no-sync ruff format --check .
       - name: Test
         run: uv run --no-sync pytest --cov=vocalis_analyzer --cov-branch
+
+  build:
+    name: Build and smoke-test the package
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Build sdist and wheel
+        run: uv build --no-sources
+      - name: Install the wheel into an empty environment
+        run: |
+          uv venv /tmp/clean --python 3.12
+          uv pip install --python /tmp/clean dist/*.whl
+      - name: Run the installed command-line tool
+        run: |
+          /tmp/clean/bin/vocalis --version
+          /tmp/clean/bin/python -c "
+          import numpy as np, soundfile as sf
+          t = np.arange(22050) / 22050
+          sf.write('/tmp/tone.wav', 0.5 * np.sin(2 * np.pi * 220 * t), 22050)
+          "
+          /tmp/clean/bin/vocalis analyze /tmp/tone.wav -o /tmp/tone.vocalis
+          /tmp/clean/bin/vocalis export /tmp/tone.vocalis /tmp/tone.vsqx
+          /tmp/clean/bin/vocalis export /tmp/tone.vocalis /tmp/tone.mid
+      - name: Upload the package files
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
