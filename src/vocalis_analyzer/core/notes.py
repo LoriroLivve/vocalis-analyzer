@@ -8,6 +8,7 @@
 4. Drop notes shorter than the minimum note length.
 
 A note's confidence is the average voiced probability of its frames.
+Also contains note-name helpers (VOCALOID naming: MIDI 60 = C3).
 """
 
 import re
@@ -26,18 +27,52 @@ from vocalis_analyzer.core.model import (
 SPLIT_SEMITONES = 0.7
 LOW_CONFIDENCE = 0.7
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
 _NOTE_PATTERN = re.compile(r"^([A-Ga-g])([#b]?)(-?\d+)$")
 _SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _ACCIDENTALS = {"": 0, "#": 1, "b": -1}
 
 
 def hz_to_midi(freq):
-    """Convert frequency in Hz to (fractional) MIDI pitch. A4 = 440 Hz = 69."""
+    """Convert frequency in Hz to (fractional) MIDI pitch. 440 Hz = 69."""
     return 69 + 12 * np.log2(np.asarray(freq, dtype=float) / 440.0)
+
+
+def midi_to_hz(pitch: float) -> float:
+    """Convert a MIDI pitch to frequency in Hz. 69 = 440 Hz."""
+    return 440.0 * 2 ** ((pitch - 69) / 12)
 
 
 def is_low_confidence(note: Note) -> bool:
     return note.confidence < LOW_CONFIDENCE
+
+
+def midi_to_name(pitch: int) -> str:
+    """MIDI number to note name in VOCALOID/Yamaha naming: 60 -> 'C3', 72 -> 'C4'."""
+    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 2}"
+
+
+def name_to_midi(text: str) -> int:
+    """Parse a VOCALOID note name ('C3' = 60, 'f#3', 'Bb4') or a MIDI number."""
+    text = text.strip()
+    if text.lstrip("-").isdigit():
+        pitch = int(text)
+    else:
+        match = _NOTE_PATTERN.match(text)
+        if match is None:
+            raise ValueError(
+                f"'{text}' is not a note. Use a name like C3, F#3 or Bb4, "
+                "or a MIDI number from 0 to 127."
+            )
+        letter, accidental, octave = match.groups()
+        pitch = (
+            (int(octave) + 2) * 12
+            + _SEMITONES[letter.upper()]
+            + _ACCIDENTALS[accidental]
+        )
+    if not MIDI_MIN <= pitch <= MIDI_MAX:
+        raise ValueError(f"Note '{text}' is outside the MIDI range 0-127.")
+    return pitch
 
 
 def extract_notes(f0: F0Track, settings: AnalysisSettings) -> list[Note]:
@@ -98,31 +133,3 @@ def _split_by_pitch(pitch: np.ndarray) -> list[tuple[int, int]]:
         total += float(pitch[i])
     segments.append((seg_start, len(pitch)))
     return segments
-
-
-def midi_to_name(pitch: int) -> str:
-    """MIDI number to note name in VOCALOID/Yamaha naming: 60 -> 'C3', 72 -> 'C4'."""
-    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 2}"
-
-
-def name_to_midi(text: str) -> int:
-    """Parse a VOCALOID note name ('C3' = 60, 'f#3', 'Bb4') or a MIDI number."""
-    text = text.strip()
-    if text.lstrip("-").isdigit():
-        pitch = int(text)
-    else:
-        match = _NOTE_PATTERN.match(text)
-        if match is None:
-            raise ValueError(
-                f"'{text}' is not a note. Use a name like C3, F#3 or Bb4, "
-                "or a MIDI number from 0 to 127."
-            )
-        letter, accidental, octave = match.groups()
-        pitch = (
-            (int(octave) + 2) * 12
-            + _SEMITONES[letter.upper()]
-            + _ACCIDENTALS[accidental]
-        )
-    if not MIDI_MIN <= pitch <= MIDI_MAX:
-        raise ValueError(f"Note '{text}' is outside the MIDI range 0-127.")
-    return pitch

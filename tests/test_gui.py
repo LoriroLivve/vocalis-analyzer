@@ -11,6 +11,7 @@ from vocalis_analyzer.core.model import (
     Project,
     TimeSignature,
 )
+from vocalis_analyzer.gui.advanced_panel import AdvancedPanel
 from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.main_window import MainWindow
 from vocalis_analyzer.gui.music_settings import MusicSettingsBar
@@ -327,3 +328,58 @@ def test_loading_project_is_not_an_edit(qtbot):
     window._set_project(Project(tempo_bpm=140.0), None, dirty=False)
     assert window.music_bar.values()[0] == 140.0
     assert not window.dirty
+
+
+def test_advanced_panel_round_trip(qtbot):
+    panel = AdvancedPanel()
+    qtbot.addWidget(panel)
+    panel.set_values(
+        AnalysisSettings(
+            fmin_hz=110.0,
+            fmax_hz=880.0,
+            voicing_threshold=0.3,
+            min_note_length=0.05,
+            smoothing=9,
+        )
+    )
+    settings = panel.settings()
+    assert settings.fmin_hz == pytest.approx(110.0)
+    assert settings.fmax_hz == pytest.approx(880.0)
+    assert settings.voicing_threshold == pytest.approx(0.3)
+    assert settings.min_note_length == pytest.approx(0.05)
+    assert settings.smoothing == 9
+
+
+def test_advanced_panel_rejects_inverted_range(qtbot):
+    panel = AdvancedPanel()
+    qtbot.addWidget(panel)
+    panel.lowest.setCurrentIndex(panel.lowest.count() - 1)
+    panel.highest.setCurrentIndex(0)
+    with pytest.raises(ValueError, match="lowest note"):
+        panel.settings()
+
+
+def test_advanced_panel_restore_defaults(qtbot):
+    panel = AdvancedPanel()
+    qtbot.addWidget(panel)
+    panel.threshold.setValue(0.9)
+    panel.defaults_button.click()
+    assert panel.threshold.value() == pytest.approx(0.5)
+
+
+def test_advanced_mode_hidden_by_default(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.advanced_panel.isHidden()
+    window.advanced_action.setChecked(True)
+    assert not window.advanced_panel.isHidden()
+
+
+def test_applying_new_settings_marks_project_unsaved(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.apply_analysis_settings(AnalysisSettings())  # unchanged: not an edit
+    assert not window.dirty
+    window.apply_analysis_settings(AnalysisSettings(smoothing=9))
+    assert window.project.settings.smoothing == 9
+    assert window.dirty

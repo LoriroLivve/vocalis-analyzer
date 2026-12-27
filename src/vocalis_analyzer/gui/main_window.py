@@ -26,7 +26,7 @@ from vocalis_analyzer.core.audio import AudioError, is_silent, load_audio
 from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.export_common import ExportError
 from vocalis_analyzer.core.lyrics import lyric_targets
-from vocalis_analyzer.core.model import Note, Project
+from vocalis_analyzer.core.model import AnalysisSettings, Note, Project
 from vocalis_analyzer.core.notes import is_low_confidence, midi_to_name
 from vocalis_analyzer.core.pipeline import export_project
 from vocalis_analyzer.core.project_io import (
@@ -36,6 +36,7 @@ from vocalis_analyzer.core.project_io import (
     missing_audio,
     save_project,
 )
+from vocalis_analyzer.gui.advanced_panel import AdvancedPanel
 from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.music_settings import MusicSettingsBar
 from vocalis_analyzer.gui.note_table import NoteTableModel
@@ -64,6 +65,8 @@ class MainWindow(QMainWindow):
         self.player = AudioPlayer(self)
         self.waveform = WaveformView()
         self.music_bar = MusicSettingsBar()
+        self.advanced_panel = AdvancedPanel()
+        self.advanced_panel.hide()  # Basic Mode is the default
         self.piano_roll = PianoRollView()
         self.time_label = QLabel()
 
@@ -99,6 +102,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.hint)
         layout.addWidget(self.info)
         layout.addWidget(self.music_bar)
+        layout.addWidget(self.advanced_panel)
         layout.addWidget(self.waveform)
         layout.addLayout(transport)
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -120,6 +124,7 @@ class MainWindow(QMainWindow):
         self.piano_roll.lyric_edit_requested.connect(self._edit_note_lyric, type=queued)
         self.music_bar.changed.connect(self._on_music_settings_changed)
         self.music_bar.use_playhead_requested.connect(self._on_use_playhead)
+        self.advanced_panel.reanalyze_requested.connect(self.reanalyze)
 
         self.resize(1000, 750)
         self._on_position(0.0)
@@ -213,6 +218,10 @@ class MainWindow(QMainWindow):
             "Align moved and resized notes to 16th notes (set the tempo first)"
         )
         self.snap_action.toggled.connect(self._on_snap_toggled)
+        self.advanced_action = QAction("Advanced Mode", self)
+        self.advanced_action.setCheckable(True)
+        self.advanced_action.setToolTip("Show pitch-analysis settings")
+        self.advanced_action.toggled.connect(self.advanced_panel.setVisible)
 
         file_menu = self.menuBar().addMenu("&File")
         for action in (
@@ -243,6 +252,9 @@ class MainWindow(QMainWindow):
         playback_menu.addAction(self.stop_action)
         playback_menu.addAction(self.play_note_action)
 
+        view_menu = self.menuBar().addMenu("&View")
+        view_menu.addAction(self.advanced_action)
+
         toolbar = self.addToolBar("Workflow")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -272,6 +284,7 @@ class MainWindow(QMainWindow):
         self.dirty = dirty
         self._reset_editor()
         self.music_bar.set_values(project)
+        self.advanced_panel.set_values(project.settings)
         if audio is not None:
             self._set_audio(audio)
         else:
@@ -293,6 +306,7 @@ class MainWindow(QMainWindow):
             self.project
         )
         self.analyze_action.setEnabled(audio_ok)
+        self.advanced_panel.reanalyze_button.setEnabled(audio_ok)
         self.export_action.setEnabled(bool(notes))
         self.table_model.refresh()
         self.undo_action.setEnabled(self.editor.can_undo())
@@ -608,15 +622,37 @@ class MainWindow(QMainWindow):
     # ----- analysis ----------------------------------------------------------
 
     def analyze(self) -> None:
-        if self.project.notes:
-            answer = QMessageBox.question(
-                self,
-                "Analyze again?",
-                "Analyzing again replaces all current notes and lyrics. Continue?",
-            )
-            if answer != Yes:
-                return
+        if self._confirm_replace_notes():
+            self._start_analysis()
 
+    def _confirm_replace_notes(self) -> bool:
+        if not self.project.notes:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Analyze again?",
+            "Analyzing again replaces all current notes and lyrics. Continue?",
+        )
+        return answer == Yes
+
+    def reanalyze(self) -> None:
+        """Advanced Mode: re-run the analysis with the panel's settings."""
+        try:
+            settings = self.advanced_panel.settings()
+        except ValueError as exc:
+            self._show_error("Invalid settings", str(exc))
+            return
+        if not self._confirm_replace_notes():
+            return  # cancelled: settings and notes stay unchanged
+        self.apply_analysis_settings(settings)
+        self._start_analysis()
+
+    def apply_analysis_settings(self, settings: AnalysisSettings) -> None:
+        if settings != self.project.settings:
+            self.project.settings = settings
+            self.dirty = True
+
+    def _start_analysis(self) -> None:
         self._progress = QProgressDialog("Analyzing the singing...", "", 0, 100, self)
         self._progress.setWindowTitle(APP_NAME)
         self._progress.setWindowModality(Qt.WindowModality.WindowModal)
