@@ -52,6 +52,18 @@ summarized in its heading here.
 - Windows app (PyInstaller, onedir): 392 MB, starts without Python installed
 
 ## Known gaps
+**Code coverage** (`uv run pytest --cov=vocalis_analyzer --cov-branch`, 335 tests):
+**87 %** of statements and branches overall.
+
+| Part | Coverage | Not covered |
+|---|---|---|
+| `core` (analysis, editing, files, export) | 89–100 %, most modules 100 % | a few rare file-system error paths in `project_io` and `recovery` |
+| `cli` | 95 % | 2 statements |
+| `gui` widgets | 86–100 % | some mouse and keyboard paths |
+| `gui/main_window.py` | 73 % | dialog-driven paths (file dialogs, confirmations), which tests cannot click |
+| `gui/player.py` | 61 % | real audio playback (needs a sound device) |
+| `gui/app.py` | 0 % | application start-up; checked by hand every time the app starts |
+
 What the tests do not cover, or cover only partly:
 - **Transcription accuracy on real singing** is not measured systematically. The
   automated tests use generated tones with known pitches; real singing was checked
