@@ -1,11 +1,14 @@
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 
+from vocalis_analyzer.core.audio import load_audio
 from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.model import AnalysisSettings, Note, Project
 from vocalis_analyzer.gui.main_window import MainWindow
 from vocalis_analyzer.gui.note_table import NoteTableModel
+from vocalis_analyzer.gui.player import format_time
+from vocalis_analyzer.gui.waveform_view import WaveformView
 from vocalis_analyzer.gui.worker import AnalysisWorker
 
 
@@ -113,3 +116,52 @@ def test_worker_reports_errors(write_audio, qtbot):
     worker.failed.connect(errors.append)
     worker.run()
     assert "silent" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "seconds, text",
+    [
+        (0, "0:00.0"),
+        (5.25, "0:05.2"),
+        (65.3, "1:05.3"),
+        (59.96, "1:00.0"),
+        (-1, "0:00.0"),
+    ],
+)
+def test_format_time(seconds, text):
+    assert format_time(seconds) == text
+
+
+def test_waveform_paints_with_and_without_audio(make_sine, write_audio, qtbot):
+    view = WaveformView()
+    qtbot.addWidget(view)
+    view.resize(300, 100)
+    view.grab()  # paints with no audio: shows the hint text
+    view.set_audio(load_audio(write_audio("v.wav", make_sine(220, 1.0))))
+    view.set_highlight((0.2, 0.4))
+    view.set_position(0.5)
+    assert not view.grab().isNull()
+
+
+def test_waveform_click_requests_seek(make_sine, write_audio, qtbot):
+    view = WaveformView()
+    qtbot.addWidget(view)
+    view.resize(200, 100)
+    view.show()
+    view.set_audio(load_audio(write_audio("v.wav", make_sine(220, 2.0))))
+    with qtbot.waitSignal(view.seek_requested) as blocker:
+        qtbot.mouseClick(view, Qt.MouseButton.LeftButton, pos=QPoint(100, 50))
+    assert blocker.args[0] == pytest.approx(1.0, abs=0.02)
+
+
+def test_window_loads_audio_for_playback(make_sine, write_audio, qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    path = write_audio("v.wav", make_sine(220, 2.0))
+    project = Project(audio_path=str(path), notes=[Note(0.5, 1.0, 57)])
+    window._set_project(project, None, dirty=False)
+    assert window.play_action.isEnabled()
+    assert window.play_note_action.isEnabled()
+    assert window.time_label.text() == "0:00.0 / 0:02.0"
+    window.table.selectRow(0)
+    assert window.waveform._highlight == (0.5, 1.0)

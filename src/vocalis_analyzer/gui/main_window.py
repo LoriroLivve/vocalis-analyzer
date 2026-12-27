@@ -7,12 +7,14 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMainWindow,
     QMessageBox,
     QProgressDialog,
     QTableView,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +33,8 @@ from vocalis_analyzer.core.project_io import (
     save_project,
 )
 from vocalis_analyzer.gui.note_table import NoteTableModel
+from vocalis_analyzer.gui.player import AudioPlayer, format_time
+from vocalis_analyzer.gui.waveform_view import WaveformView
 from vocalis_analyzer.gui.worker import AnalysisWorker
 
 APP_NAME = "Vocalis Analyzer"
@@ -49,6 +53,10 @@ class MainWindow(QMainWindow):
         self._thread: QThread | None = None
         self._worker: AnalysisWorker | None = None
         self._progress: QProgressDialog | None = None
+        self._audio = None  # loaded Audio, used for the waveform
+        self.player = AudioPlayer(self)
+        self.waveform = WaveformView()
+        self.time_label = QLabel()
 
         self.hint = QLabel()
         self.hint.setWordWrap(True)
@@ -67,15 +75,33 @@ class MainWindow(QMainWindow):
             QHeaderView.ResizeMode.Stretch
         )
 
+        self._create_actions()
+
+        transport = QHBoxLayout()
+        for action in (self.play_action, self.stop_action, self.play_note_action):
+            button = QToolButton()
+            button.setDefaultAction(action)  # button follows the action's state
+            transport.addWidget(button)
+        transport.addStretch()
+        transport.addWidget(self.time_label)
+
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.addWidget(self.hint)
         layout.addWidget(self.info)
-        layout.addWidget(self.table)
+        layout.addWidget(self.waveform)
+        layout.addLayout(transport)
+        layout.addWidget(self.table, stretch=1)
         self.setCentralWidget(central)
 
-        self._create_actions()
-        self.resize(1000, 700)
+        self.player.position_changed.connect(self._on_position)
+        self.player.playing_changed.connect(self._on_playing_changed)
+        self.player.error.connect(self._on_player_error)
+        self.waveform.seek_requested.connect(self.player.seek)
+        self.table.selectionModel().selectionChanged.connect(self._on_selection_changed)
+
+        self.resize(1000, 750)
+        self._on_position(0.0)
         self._refresh()
 
     # ----- setup -------------------------------------------------------------
@@ -136,6 +162,18 @@ class MainWindow(QMainWindow):
             keys.Delete,
             "Delete the selected notes (you can undo this)",
         )
+        self.play_action = self._action(
+            "Play", self.toggle_playback, QKeySequence("Space"), "Play or pause"
+        )
+        self.stop_action = self._action(
+            "Stop", self.player.stop, None, "Stop and go back to the start"
+        )
+        self.play_note_action = self._action(
+            "Play Note",
+            self.play_selected_note,
+            QKeySequence("P"),
+            "Play only the selected note, to check it by ear",
+        )
 
         file_menu = self.menuBar().addMenu("&File")
         for action in (
@@ -158,6 +196,11 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.add_note_action)
         edit_menu.addAction(self.delete_action)
 
+        playback_menu = self.menuBar().addMenu("&Playback")
+        playback_menu.addAction(self.play_action)
+        playback_menu.addAction(self.stop_action)
+        playback_menu.addAction(self.play_note_action)
+
         toolbar = self.addToolBar("Workflow")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -177,11 +220,17 @@ class MainWindow(QMainWindow):
 
     # ----- state -------------------------------------------------------------
 
-    def _set_project(self, project: Project, path: Path | None, dirty: bool):
+    def _set_project(
+        self, project: Project, path: Path | None, dirty: bool, audio=None
+    ):
         self.project = project
         self.project_path = path
         self.dirty = dirty
         self._reset_editor()
+        if audio is not None:
+            self._set_audio(audio)
+        else:
+            self._load_project_audio()
         self._refresh()
 
     def _reset_editor(self) -> None:
@@ -205,6 +254,11 @@ class MainWindow(QMainWindow):
         self.undo_action.setToolTip(f"Undo: {self.editor.undo_text() or 'nothing'}")
         self.redo_action.setToolTip(f"Redo: {self.editor.redo_text() or 'nothing'}")
         self.delete_action.setEnabled(bool(notes))
+        has_audio = self._audio is not None
+        self.play_action.setEnabled(has_audio)
+        self.stop_action.setEnabled(has_audio)
+        self.play_note_action.setEnabled(has_audio and bool(notes))
+        self.waveform.set_highlight(None)  # re-set when a row is selected
 
         if not audio_ok and not notes:
             hint = "Step 1: Import an isolated vocal recording (singing only)."
@@ -275,7 +329,7 @@ class MainWindow(QMainWindow):
             self._show_error("Could not import audio", str(exc))
             return
         self._set_project(
-            Project(audio_path=str(Path(path).resolve())), None, dirty=True
+            Project(audio_path=str(Path(path).resolve())), None, dirty=True, audio=audio
         )
         if is_silent(audio):
             self._show_error(
@@ -316,6 +370,7 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "Locate audio", "", AUDIO_FILTER)
         if path:
             self.project.audio_path = str(Path(path).resolve())
+            self._load_project_audio()
             self.dirty = True
             self._refresh()
 
@@ -470,10 +525,64 @@ class MainWindow(QMainWindow):
         self._close_progress()
         self._show_error("Analysis failed", message)
 
+    # ----- playback ----------------------------------------------------------
+
+    def _set_audio(self, audio) -> None:
+        self._audio = audio
+        self.player.load(str(audio.path) if audio is not None else None)
+        self.waveform.set_audio(audio)
+        self._on_position(0.0)
+
+    def _load_project_audio(self) -> None:
+        """Load the project's audio for the waveform and playback, if it exists."""
+        if self.project.audio_path is None or missing_audio(self.project):
+            self._set_audio(None)
+            return
+        try:
+            self._set_audio(load_audio(self.project.audio_path))
+        except AudioError as exc:
+            self._set_audio(None)
+            self._show_error("Could not load audio", str(exc))
+        self._refresh()
+
+    def toggle_playback(self) -> None:
+        if self._audio is not None:
+            self.player.toggle()
+
+    def play_selected_note(self) -> None:
+        rows = self._selected_rows()
+        if not rows or self._audio is None:
+            self.statusBar().showMessage("Select a note to play it.", 5000)
+            return
+        note = self.project.notes[rows[0]]
+        self.player.play_range(note.start, note.end)
+
+    def _on_position(self, seconds: float) -> None:
+        self.waveform.set_position(seconds)
+        total = self._audio.duration if self._audio is not None else 0.0
+        self.time_label.setText(f"{format_time(seconds)} / {format_time(total)}")
+
+    def _on_playing_changed(self, playing: bool) -> None:
+        self.play_action.setText("Pause" if playing else "Play")
+
+    def _on_player_error(self, message: str) -> None:
+        self._show_error("Playback problem", message)
+
+    def _on_selection_changed(self, *_) -> None:
+        rows = self._selected_rows()
+        if not rows:
+            self.waveform.set_highlight(None)
+            return
+        note = self.project.notes[rows[0]]
+        self.waveform.set_highlight((note.start, note.end))
+        if not self.player.is_playing():
+            self.player.seek(note.start)
+
     # ----- window ------------------------------------------------------------
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard():
+            self.player.stop()
             event.accept()
         else:
             event.ignore()
