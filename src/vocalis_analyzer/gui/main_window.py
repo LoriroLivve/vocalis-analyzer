@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from vocalis_analyzer.core.audio import AudioError, is_silent, load_audio
+from vocalis_analyzer.core.demo import write_demo
 from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.export_common import ExportError
 from vocalis_analyzer.core.lyrics import lyric_targets
@@ -59,6 +60,22 @@ AUDIO_FILTER = "Audio files (*.wav *.flac *.mp3);;All files (*)"
 PROJECT_FILTER = f"Vocalis project (*{PROJECT_EXTENSION})"
 EXPORT_FILTER = "VOCALOID4 file (*.vsqx);;MIDI file (*.mid)"
 Yes = QMessageBox.StandardButton.Yes
+GETTING_STARTED = """<h3>Welcome to Vocalis Analyzer</h3>
+<p>This app turns a recorded singing voice into notes and lyrics for VOCALOID.</p>
+<ol>
+<li><b>Import Audio</b>: choose an <i>isolated vocal</i>, a recording of only the
+voice without instruments (for example an official a cappella track).</li>
+<li><b>Analyze</b>: the app finds the sung notes.</li>
+<li><b>Check</b>: set the song's tempo, then compare the notes with the black pitch
+line. Orange notes are uncertain: click one and press <b>P</b> to hear it, then drag
+it to the right pitch.</li>
+<li><b>Lyrics</b>: click the first note and choose <b>Enter Lyrics</b> to type the
+words in kana, for example さくら.</li>
+<li><b>Export</b>: save a <i>.vsqx</i> file and open it in VOCALOID4.</li>
+</ol>
+<p><b>No recording at hand?</b> Choose <b>Help &rarr; Open Demo Recording</b> to
+practise every step with three test tones.</p>
+<p>Open this guide again at any time with <b>F1</b>.</p>"""
 
 
 class AnalysisProgressDialog(QProgressDialog):
@@ -79,6 +96,7 @@ class MainWindow(QMainWindow):
     def __init__(self, recovery_dir: Path | None = None):
         super().__init__()
         self.recovery_dir = recovery_dir or default_recovery_dir()
+        self.data_dir = self.recovery_dir.parent  # the app's folder for user data
         self.project = Project()
         self.project_path: Path | None = None
         self.dirty = False
@@ -255,6 +273,18 @@ class MainWindow(QMainWindow):
         self.advanced_action.setCheckable(True)
         self.advanced_action.setToolTip("Show pitch-analysis settings")
         self.advanced_action.toggled.connect(self.advanced_panel.setVisible)
+        self.getting_started_action = self._action(
+            "Getting Started",
+            self.show_getting_started,
+            QKeySequence("F1"),
+            "A short guide to the main steps",
+        )
+        self.demo_action = self._action(
+            "Open Demo Recording",
+            self.open_demo_recording,
+            None,
+            "Load a short test recording to try the app",
+        )
 
         file_menu = self.menuBar().addMenu("&File")
         for action in (
@@ -287,6 +317,10 @@ class MainWindow(QMainWindow):
 
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(self.advanced_action)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction(self.getting_started_action)
+        help_menu.addAction(self.demo_action)
 
         toolbar = self.addToolBar("Workflow")
         toolbar.setMovable(False)
@@ -362,7 +396,11 @@ class MainWindow(QMainWindow):
         self.piano_roll.rebuild()
 
         if not audio_ok and not notes:
-            hint = "Step 1: Import an isolated vocal recording (singing only)."
+            hint = (
+                "Step 1: Import an isolated vocal recording (singing only). "
+                "New here? Press F1 for a short guide, or try Help → Open Demo "
+                "Recording."
+            )
         elif not notes:
             hint = "Step 2: Click Analyze to detect the sung notes."
         else:
@@ -429,13 +467,16 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(
             self, "Import vocal recording", "", AUDIO_FILTER
         )
-        if not path:
-            return
+        if path:
+            self.import_audio_file(path)
+
+    def import_audio_file(self, path) -> bool:
+        """Start a new project with this recording. Returns False if it fails."""
         try:
             audio = load_audio(path)
         except AudioError as exc:
             self._show_error("Could not import audio", str(exc))
-            return
+            return False
         self._set_project(
             Project(audio_path=str(Path(path).resolve())), None, dirty=True, audio=audio
         )
@@ -449,6 +490,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Imported {Path(path).name} ({audio.duration:.1f} s).", 5000
             )
+        return True
 
     def open_project(self) -> None:
         if not self._confirm_discard():
@@ -859,6 +901,33 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             "Recovered your unsaved work. Save the project to keep it.", 8000
         )
+
+    # ----- help --------------------------------------------------------------
+
+    def show_getting_started(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("Getting Started")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(GETTING_STARTED)
+        box.exec()
+
+    def open_demo_recording(self) -> None:
+        if not self._confirm_discard():
+            return
+        try:
+            path = write_demo(self.data_dir / "demo-vocal.wav")
+        except (OSError, RuntimeError) as exc:  # soundfile raises RuntimeError
+            self._show_error(
+                "Could not create the demo recording",
+                f"The demo file could not be written ({exc}). "
+                "Check that there is free disk space.",
+            )
+            return
+        if self.import_audio_file(path):
+            self.statusBar().showMessage(
+                "Demo recording loaded (three test tones). Click Analyze to continue.",
+                8000,
+            )
 
     # ----- window ------------------------------------------------------------
 

@@ -11,7 +11,10 @@ How each acceptance test of the specification (Section 14) is covered.
   see [vocaloid4-test.md](vocaloid4-test.md).
 
 ## Test B — Beginner usability
-- Manual test with a person who had not used the app before: results below (Stage 4.5).
+- Tested with a person who had not used the app before, see
+  [usability-test.md](usability-test.md). All tasks were completed without help;
+  the missing first-launch guidance found in the test was fixed
+  (Getting Started guide and demo recording).
 
 ## Test C — Optional AI functionality
 - Not applicable: no AI features exist yet (planned after the course).

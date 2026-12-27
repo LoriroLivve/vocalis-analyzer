@@ -1,5 +1,6 @@
 import json
 import threading
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -7,6 +8,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QMessageBox
 
 from vocalis_analyzer.core.audio import load_audio
+from vocalis_analyzer.core.demo import write_demo
 from vocalis_analyzer.core.editing import NoteEditor
 from vocalis_analyzer.core.model import (
     AnalysisSettings,
@@ -647,3 +649,27 @@ def test_opening_a_damaged_project_keeps_the_current_one(
     assert "damaged or incomplete" in dialogs[0]
     assert saved_window.project_path.name == "song.vocalis"
     assert len(saved_window.project.notes) == 3
+
+
+def test_first_hint_points_beginners_to_the_guide(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert "F1" in window.hint.text()
+    assert "Demo" in window.hint.text()
+
+
+def test_import_audio_file(qtbot, tmp_path):
+    window = MainWindow(recovery_dir=tmp_path / "data" / "recovery")
+    qtbot.addWidget(window)
+    assert window.import_audio_file(write_demo(tmp_path / "vocal.wav"))
+    assert window.analyze_action.isEnabled()
+    assert "Step 2" in window.hint.text()
+
+
+def test_open_demo_recording(qtbot, tmp_path):
+    window = MainWindow(recovery_dir=tmp_path / "data" / "recovery")
+    qtbot.addWidget(window)
+    window.open_demo_recording()
+    assert Path(window.project.audio_path).name == "demo-vocal.wav"
+    assert window.analyze_action.isEnabled()
+    assert "Demo recording loaded" in window.statusBar().currentMessage()

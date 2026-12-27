@@ -121,7 +121,9 @@ vocalis-gui
 ---
 
 ## 4. Usage example
-
+**First time?** The app opens a short guide on its first launch (later: **F1**). With
+**Help → Open Demo Recording** you can try every step with a test recording before
+using your own.
 ### Desktop app
 1. **Import Audio** → choose an isolated vocal recording.
 2. **Analyze** → wait for the progress bar.
