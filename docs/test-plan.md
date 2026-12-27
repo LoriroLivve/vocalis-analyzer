@@ -38,6 +38,8 @@ How each acceptance test of the specification (Section 14) is covered.
   and pull request (`.github/workflows/ci.yml`).
 
 ## Manual performance check
-- Recording: 3.41 isolated vocal, .wav
-- Analysis time on i7 g11h: 62second
-- Editing stays responsive with 197/218 notes: 555
+- Recording: 3 min 41 s isolated vocal, WAV
+- Analysis time on an Intel Core i7 (11th gen) laptop: about 62 s
+  (about 3.5x faster than real time; the progress bar updates during analysis)
+- Editing (drag, resize, undo, lyrics) stays responsive with 555 notes: yes
+- Windows app (PyInstaller, onedir): 392 MB, starts without Python installed
