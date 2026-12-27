@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags: ["v0.1.0"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-app:
+    name: Test and build the Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Install dependencies
+        run: uv sync --locked --group release
+      - name: Test on Windows
+        run: uv run --no-sync pytest
+      - name: Build the app with PyInstaller
+        run: >
+          uv run --no-sync pyinstaller packaging/vocalis_gui.py
+          --name VocalisAnalyzer --onedir --windowed --noconfirm --clean
+          --specpath build --collect-data librosa
+      - name: Add license and readme to the app folder
+        shell: pwsh
+        run: Copy-Item LICENSE, README.md dist/VocalisAnalyzer/
+      - name: Zip the app
+        shell: pwsh
+        run: >
+          Compress-Archive -Path dist/VocalisAnalyzer
+          -DestinationPath VocalisAnalyzer-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-app
+          path: VocalisAnalyzer-windows-x64.zip
+
+  python-package:
+    name: Build the Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Check that the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
+      - name: Build sdist and wheel
+        run: uv build --no-sources
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  release:
+    name: Publish the GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-app, python-package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Create the release with the app, wheel and sdist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          artifacts/windows-app/*.zip artifacts/dist/*
+          --repo "$GITHUB_REPOSITORY"
+          --title "Vocalis Analyzer $GITHUB_REF_NAME"
+          --generate-notes
