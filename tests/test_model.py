@@ -30,6 +30,32 @@ def test_invalid_note_rejected(start, end, pitch, confidence):
         Note(start=start, end=end, pitch=pitch, confidence=confidence)
 
 
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"start": NAN},
+        {"end": NAN},
+        {"end": INF},
+        {"pitch": 60.0},
+        {"pitch": 60.5},
+        {"lyric": None},
+        {"lyric": 5},
+    ],
+)
+def test_note_rejects_values_that_break_drawing_or_export(changes):
+    values = {"start": 0.0, "end": 1.0, "pitch": 60} | changes
+    with pytest.raises(ValueError):
+        Note(**values)
+
+
+def test_f0_track_rejects_text():
+    with pytest.raises(ValueError):
+        F0Track(times=[0.0], frequencies=["220"], confidence=[0.9])
+
+
 def test_f0_track_length_mismatch_rejected():
     with pytest.raises(ValueError):
         F0Track(times=[0.0, 0.01], frequencies=[220.0], confidence=[0.9, 0.9])
@@ -40,7 +66,9 @@ def test_f0_track_allows_unvoiced_frames():
     assert track.frequencies[1] is None
 
 
-@pytest.mark.parametrize("numerator, denominator", [(0, 4), (4, 3), (3, 0)])
+@pytest.mark.parametrize(
+    "numerator, denominator", [(0, 4), (4, 3), (3, 0), (4.5, 4), (4, 4.0)]
+)
 def test_invalid_time_signature_rejected(numerator, denominator):
     with pytest.raises(ValueError):
         TimeSignature(numerator, denominator)
@@ -60,7 +88,17 @@ def test_invalid_settings_rejected(kwargs):
         AnalysisSettings(**kwargs)
 
 
-@pytest.mark.parametrize("kwargs", [{"tempo_bpm": 0}, {"first_beat_offset": -1.0}])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tempo_bpm": 0},
+        {"tempo_bpm": NAN},
+        {"tempo_bpm": INF},
+        {"first_beat_offset": -1.0},
+        {"first_beat_offset": NAN},
+        {"first_beat_offset": INF},
+    ],
+)
 def test_invalid_project_rejected(kwargs):
     with pytest.raises(ValueError):
         Project(**kwargs)

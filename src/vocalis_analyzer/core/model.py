@@ -5,6 +5,7 @@ from the project tempo, the first-beat offset and TICKS_PER_QUARTER.
 F0 data (continuous pitch) and notes (discrete events) are kept separate.
 """
 
+import math
 from dataclasses import dataclass, field
 
 TICKS_PER_QUARTER = 480
@@ -24,6 +25,10 @@ class F0Track:
     def __post_init__(self) -> None:
         if not len(self.times) == len(self.frequencies) == len(self.confidence):
             raise ValueError("F0Track lists must all have the same length")
+        voiced = [f for f in self.frequencies if f is not None]
+        for value in (*self.times, *voiced, *self.confidence):
+            if not isinstance(value, (int, float)):
+                raise ValueError(f"F0Track values must be numbers, got {value!r}")
 
 
 @dataclass
@@ -37,6 +42,13 @@ class Note:
     confidence: float = 1.0
 
     def __post_init__(self) -> None:
+        # float() and JSON also accept "nan" and "inf", which break drawing and export
+        if not (math.isfinite(self.start) and math.isfinite(self.end)):
+            raise ValueError("Note times must be ordinary numbers, for example 1.25")
+        if not isinstance(self.pitch, int):
+            raise ValueError(f"Note pitch must be a whole number, got {self.pitch}")
+        if not isinstance(self.lyric, str):
+            raise ValueError(f"Note lyric must be text, got {self.lyric}")
         if self.start < 0:
             raise ValueError(f"Note start must be >= 0, got {self.start}")
         if self.end <= self.start:
@@ -57,6 +69,8 @@ class TimeSignature:
     denominator: int = 4
 
     def __post_init__(self) -> None:
+        if not (isinstance(self.numerator, int) and isinstance(self.denominator, int)):
+            raise ValueError("Time signature must use whole numbers, for example 4/4")
         if self.numerator < 1:
             raise ValueError("Time signature numerator must be >= 1")
         if self.denominator not in VALID_DENOMINATORS:
@@ -95,10 +109,10 @@ class Project:
     notes: list[Note] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if self.tempo_bpm <= 0:
-            raise ValueError("Tempo must be positive")
-        if self.first_beat_offset < 0:
-            raise ValueError("First-beat offset must be >= 0")
+        if not (math.isfinite(self.tempo_bpm) and self.tempo_bpm > 0):
+            raise ValueError("Tempo must be a positive number")
+        if not (math.isfinite(self.first_beat_offset) and self.first_beat_offset >= 0):
+            raise ValueError("First-beat offset must be a number >= 0")
 
     def seconds_to_ticks(self, seconds: float) -> int:
         """Convert audio time to ticks. Times before beat 1 give negative ticks."""

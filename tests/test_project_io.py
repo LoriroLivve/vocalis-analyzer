@@ -150,6 +150,9 @@ def test_missing_field(tmp_path):
         {"start": 0.0, "end": 1.0, "pitch": 200},
         {"start": 1.0, "end": 0.5, "pitch": 60},
         {"start": 0.0, "end": 1.0},
+        {"start": 0.0, "end": 1.0, "pitch": 60.0},
+        {"start": 0.0, "end": 1.0, "pitch": 60, "lyric": None},
+        {"start": 0.0, "end": float("inf"), "pitch": 60},
         "not a note",
     ],
 )
