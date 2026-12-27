@@ -33,6 +33,7 @@ from vocalis_analyzer.core.project_io import (
     missing_audio,
     save_project,
 )
+from vocalis_analyzer.gui.music_settings import MusicSettingsBar
 from vocalis_analyzer.gui.note_table import NoteTableModel
 from vocalis_analyzer.gui.piano_roll import PianoRollView
 from vocalis_analyzer.gui.player import AudioPlayer, format_time
@@ -58,6 +59,7 @@ class MainWindow(QMainWindow):
         self._audio = None  # loaded Audio, used for the waveform
         self.player = AudioPlayer(self)
         self.waveform = WaveformView()
+        self.music_bar = MusicSettingsBar()
         self.piano_roll = PianoRollView()
         self.time_label = QLabel()
 
@@ -92,6 +94,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(central)
         layout.addWidget(self.hint)
         layout.addWidget(self.info)
+        layout.addWidget(self.music_bar)
         layout.addWidget(self.waveform)
         layout.addLayout(transport)
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -110,6 +113,8 @@ class MainWindow(QMainWindow):
         self.piano_roll.seek_requested.connect(self.player.seek)
         self.piano_roll.note_edited.connect(self._on_roll_edit, type=queued)
         self.piano_roll.add_requested.connect(self._on_roll_add, type=queued)
+        self.music_bar.changed.connect(self._on_music_settings_changed)
+        self.music_bar.use_playhead_requested.connect(self._on_use_playhead)
 
         self.resize(1000, 750)
         self._on_position(0.0)
@@ -246,6 +251,7 @@ class MainWindow(QMainWindow):
         self.project_path = path
         self.dirty = dirty
         self._reset_editor()
+        self.music_bar.set_values(project)
         if audio is not None:
             self._set_audio(audio)
         else:
@@ -288,9 +294,10 @@ class MainWindow(QMainWindow):
             hint = "Step 2: Click Analyze to detect the sung notes."
         else:
             hint = (
-                "Step 3: Check the notes against the black pitch curve. Orange "
-                "notes are uncertain. Drag a note to move it, drag its right edge "
-                "to resize, double-click to add. Then Save or Export."
+                "Step 3: Set the tempo and beat 1 so the bar lines match the song. "
+                "Check the notes against the black pitch curve; orange notes are "
+                "uncertain. Drag to move, drag the right edge to resize, "
+                "double-click to add. Then Save or Export."
             )
         self.hint.setText(hint)
 
@@ -508,6 +515,21 @@ class MainWindow(QMainWindow):
             self._show_error("Could not add note", str(exc))
             return
         self._after_edit(row)
+
+    def _on_music_settings_changed(self) -> None:
+        tempo, first_beat, time_signature = self.music_bar.values()
+        project = self.project
+        current = (project.tempo_bpm, project.first_beat_offset, project.time_signature)
+        if (tempo, first_beat, time_signature) == current:
+            return
+        project.tempo_bpm = tempo
+        project.first_beat_offset = first_beat
+        project.time_signature = time_signature
+        self.dirty = True
+        self._refresh()  # redraws the grid in the piano roll
+
+    def _on_use_playhead(self) -> None:
+        self.music_bar.set_first_beat(self.player.position)
 
     # ----- analysis ----------------------------------------------------------
 

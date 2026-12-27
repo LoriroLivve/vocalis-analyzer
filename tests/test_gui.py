@@ -4,8 +4,15 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 
 from vocalis_analyzer.core.audio import load_audio
 from vocalis_analyzer.core.editing import NoteEditor
-from vocalis_analyzer.core.model import AnalysisSettings, F0Track, Note, Project
+from vocalis_analyzer.core.model import (
+    AnalysisSettings,
+    F0Track,
+    Note,
+    Project,
+    TimeSignature,
+)
 from vocalis_analyzer.gui.main_window import MainWindow
+from vocalis_analyzer.gui.music_settings import MusicSettingsBar
 from vocalis_analyzer.gui.note_table import NoteTableModel
 from vocalis_analyzer.gui.piano_roll import (
     ROW_HEIGHT,
@@ -244,3 +251,46 @@ def test_window_applies_roll_edit_with_undo(qtbot):
     assert window.editor.undo_text() == "Move note"
     window.undo()
     assert window.project.notes[0].pitch == 60
+
+
+def test_music_bar_shows_project_without_emitting(qtbot):
+    bar = MusicSettingsBar()
+    qtbot.addWidget(bar)
+    changes = []
+    bar.changed.connect(lambda: changes.append(1))
+    bar.set_values(
+        Project(
+            tempo_bpm=101.0, first_beat_offset=0.25, time_signature=TimeSignature(3, 4)
+        )
+    )
+    assert bar.values() == (101.0, 0.25, TimeSignature(3, 4))
+    assert changes == []
+
+
+def test_music_bar_adds_uncommon_time_signature(qtbot):
+    bar = MusicSettingsBar()
+    qtbot.addWidget(bar)
+    bar.set_values(Project(time_signature=TimeSignature(5, 4)))
+    assert bar.values()[2] == TimeSignature(5, 4)
+
+
+def test_window_applies_music_settings(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._set_project(Project(notes=[Note(0.0, 0.5, 60)]), None, dirty=False)
+    window.music_bar.tempo.setValue(101.0)
+    window.music_bar.time_signature.setCurrentText("3/4")
+    window.music_bar.set_first_beat(1.5)
+    assert window.project.tempo_bpm == 101.0
+    assert window.project.time_signature == TimeSignature(3, 4)
+    assert window.project.first_beat_offset == 1.5
+    assert window.dirty
+    assert "101 BPM" in window.info.text()
+
+
+def test_loading_project_is_not_an_edit(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._set_project(Project(tempo_bpm=140.0), None, dirty=False)
+    assert window.music_bar.values()[0] == 140.0
+    assert not window.dirty
