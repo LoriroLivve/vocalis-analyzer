@@ -101,12 +101,12 @@ def _split_by_pitch(pitch: np.ndarray) -> list[tuple[int, int]]:
 
 
 def midi_to_name(pitch: int) -> str:
-    """MIDI number to note name: 60 -> 'C4' (middle C), 69 -> 'A4'."""
-    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 1}"
+    """MIDI number to note name in VOCALOID/Yamaha naming: 60 -> 'C3', 72 -> 'C4'."""
+    return f"{NOTE_NAMES[pitch % 12]}{pitch // 12 - 2}"
 
 
 def name_to_midi(text: str) -> int:
-    """Parse a note name ('C4', 'f#3', 'Bb4') or a MIDI number ('60')."""
+    """Parse a VOCALOID note name ('C3' = 60, 'f#3', 'Bb4') or a MIDI number."""
     text = text.strip()
     if text.lstrip("-").isdigit():
         pitch = int(text)
@@ -114,12 +114,12 @@ def name_to_midi(text: str) -> int:
         match = _NOTE_PATTERN.match(text)
         if match is None:
             raise ValueError(
-                f"'{text}' is not a note. Use a name like C4, F#3 or Bb4, "
+                f"'{text}' is not a note. Use a name like C3, F#3 or Bb4, "
                 "or a MIDI number from 0 to 127."
             )
         letter, accidental, octave = match.groups()
         pitch = (
-            (int(octave) + 1) * 12
+            (int(octave) + 2) * 12
             + _SEMITONES[letter.upper()]
             + _ACCIDENTALS[accidental]
         )

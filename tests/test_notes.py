@@ -107,31 +107,44 @@ def test_no_notes_for_empty_or_unvoiced_tracks(frames):
 
 
 @pytest.mark.parametrize(
-    "pitch, name", [(60, "C4"), (69, "A4"), (61, "C#4"), (48, "C3"), (0, "C-1")]
+    "pitch, name",
+    [
+        (60, "C3"),
+        (72, "C4"),
+        (69, "A3"),
+        (61, "C#3"),
+        (48, "C2"),
+        (0, "C-2"),
+        (127, "G8"),
+    ],
 )
-def test_midi_to_name(pitch, name):
+def test_midi_to_name_uses_vocaloid_naming(pitch, name):
     assert midi_to_name(pitch) == name
 
 
 @pytest.mark.parametrize(
     "text, pitch",
     [
-        ("C4", 60),
-        ("c4", 60),
-        ("A4", 69),
-        ("F#3", 54),
-        ("Bb4", 70),
-        ("bb4", 70),
+        ("C3", 60),
+        ("c3", 60),
+        ("C4", 72),
+        ("A3", 69),
+        ("F#2", 54),
+        ("Bb3", 70),
+        ("bb3", 70),
         ("60", 60),
-        (" D5 ", 74),
-        ("C-1", 0),
+        (" D4 ", 74),
+        ("C-2", 0),
+        ("G8", 127),
     ],
 )
 def test_name_to_midi(text, pitch):
     assert name_to_midi(text) == pitch
 
 
-@pytest.mark.parametrize("text", ["H4", "C", "C#", "", "abc", "128", "G9#", "C10"])
+@pytest.mark.parametrize(
+    "text", ["H4", "C", "C#", "", "abc", "128", "G9#", "G#8", "C9"]
+)
 def test_name_to_midi_rejects_invalid(text):
     with pytest.raises(ValueError):
         name_to_midi(text)

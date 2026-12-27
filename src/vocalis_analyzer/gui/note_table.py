@@ -14,7 +14,7 @@ HEADERS = ("Start (s)", "End (s)", "Note", "Lyric", "Confidence")
 HEADER_TIPS = (
     "When the note starts. Editing it moves the note and keeps its length.",
     "When the note ends. Editing it changes the note's length.",
-    "Pitch, for example C4, F#3, Bb4, or a MIDI number (60 = C4).",
+    "Pitch in VOCALOID naming, for example C3, F#3, Bb4, or a MIDI number (60 = C3).",
     "The syllable sung on this note.",
     "How sure the analysis is. Notes you edit count as checked (1.00).",
 )
