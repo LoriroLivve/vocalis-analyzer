@@ -13,7 +13,8 @@ Command line (no GUI needed):
 
 ```bash
 uv run vocalis analyze my-vocal.wav --tempo 101   # creates my-vocal.vocalis
-uv run vocalis export my-vocal.vocalis my-vocal.mid
+uv run vocalis export my-vocal.vocalis my-vocal.vsqx  # for VOCALOID4
+uv run vocalis export my-vocal.vocalis my-vocal.mid   # MIDI
 ```
 
 Use an **isolated vocal recording**. Full songs with instruments give unreliable results.

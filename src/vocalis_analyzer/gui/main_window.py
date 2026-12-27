@@ -47,7 +47,7 @@ from vocalis_analyzer.gui.worker import AnalysisWorker
 APP_NAME = "Vocalis Analyzer"
 AUDIO_FILTER = "Audio files (*.wav *.flac *.mp3);;All files (*)"
 PROJECT_FILTER = f"Vocalis project (*{PROJECT_EXTENSION})"
-MIDI_FILTER = "MIDI file (*.mid)"
+EXPORT_FILTER = "VOCALOID4 file (*.vsqx);;MIDI file (*.mid)"
 Yes = QMessageBox.StandardButton.Yes
 
 
@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
             "Export...",
             self.export,
             QKeySequence("Ctrl+E"),
-            "Export the notes as a MIDI file",
+            "Export for VOCALOID4 (.vsqx) or as a MIDI file",
         )
         self.quit_action = self._action("&Quit", self.close, keys.Quit)
         self.undo_action = self._action("Undo", self.undo, keys.Undo, "Undo")
@@ -459,20 +459,26 @@ class MainWindow(QMainWindow):
         return True
 
     def export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export", str(self._default_path(".mid")), MIDI_FILTER
+        path, chosen_filter = QFileDialog.getSaveFileName(
+            self, "Export", str(self._default_path(".vsqx")), EXPORT_FILTER
         )
         if not path:
             return
         path = Path(path)
         if not path.suffix:
-            path = path.with_suffix(".mid")
+            path = path.with_suffix(".mid" if "MIDI" in chosen_filter else ".vsqx")
         try:
-            export_project(self.project, path)
+            warnings = export_project(self.project, path)
         except ExportError as exc:
             self._show_error("Export failed", str(exc))
             return
         self.statusBar().showMessage(f"Exported {path.name}", 5000)
+        if warnings:
+            QMessageBox.information(
+                self,
+                "Export finished",
+                f"Exported {path.name}.\n\n" + "\n\n".join(warnings),
+            )
 
     # ----- editing -----------------------------------------------------------
 

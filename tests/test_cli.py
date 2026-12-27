@@ -1,3 +1,5 @@
+import xml.etree.ElementTree as ET
+
 import mido
 import numpy as np
 import pytest
@@ -82,3 +84,12 @@ def test_no_command_is_usage_error():
 def test_run_analysis_requires_audio():
     with pytest.raises(AnalysisError, match="No audio file"):
         run_analysis(Project())
+
+
+def test_export_vsqx(vocal_file, tmp_path):
+    project_path = tmp_path / "song.vocalis"
+    main(["analyze", str(vocal_file), "-o", str(project_path)])
+    out = tmp_path / "song.vsqx"
+    assert main(["export", str(project_path), str(out)]) == 0
+    root = ET.parse(out).getroot()
+    assert root.tag.endswith("vsq4")

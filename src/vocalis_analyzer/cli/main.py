@@ -75,9 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     analyze.set_defaults(handler=cmd_analyze)
 
-    export = sub.add_parser("export", help="export a project to MIDI")
+    export = sub.add_parser(
+        "export", help="export a project to VSQX (VOCALOID4) or MIDI"
+    )
     export.add_argument("project", type=Path, help="project file (.vocalis)")
-    export.add_argument("output", type=Path, help="output file (.mid)")
+    export.add_argument("output", type=Path, help="output file (.vsqx or .mid)")
     export.set_defaults(handler=cmd_export)
     return parser
 
@@ -125,8 +127,10 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 def cmd_export(args: argparse.Namespace) -> int:
     project = load_project(args.project)
-    export_project(project, args.output)
+    warnings = export_project(project, args.output)
     print(f"Exported {len(project.notes)} notes to {args.output}")
+    for warning in warnings:
+        print(f"Warning: {warning}")
     return 0
 
 

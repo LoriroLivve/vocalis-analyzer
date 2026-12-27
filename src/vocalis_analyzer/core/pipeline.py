@@ -8,8 +8,10 @@ from vocalis_analyzer.core.midi_export import export_midi
 from vocalis_analyzer.core.model import Project
 from vocalis_analyzer.core.notes import extract_notes
 from vocalis_analyzer.core.pitch import AnalysisError, ProgressCallback, extract_f0
+from vocalis_analyzer.core.vsqx_export import export_vsqx
 
 MIDI_EXTENSIONS = (".mid", ".midi")
+VSQX_EXTENSIONS = (".vsqx",)
 
 
 def run_analysis(project: Project, progress: ProgressCallback | None = None) -> None:
@@ -23,12 +25,15 @@ def run_analysis(project: Project, progress: ProgressCallback | None = None) -> 
     project.notes = extract_notes(project.f0, project.settings)
 
 
-def export_project(project: Project, path: str | Path) -> None:
-    """Export to the format given by the file extension."""
+def export_project(project: Project, path: str | Path) -> list[str]:
+    """Export by file extension. Returns warnings for the user (may be empty)."""
     suffix = Path(path).suffix.lower()
+    if suffix in VSQX_EXTENSIONS:
+        return export_vsqx(project, path).warnings()
     if suffix in MIDI_EXTENSIONS:
         export_midi(project, path)
-    else:
-        raise ExportError(
-            f"Unsupported export format '{suffix}'. Use .mid for a MIDI file."
-        )
+        return []
+    raise ExportError(
+        f"Unsupported export format '{suffix}'. "
+        "Use .vsqx for VOCALOID4 or .mid for a MIDI file."
+    )
