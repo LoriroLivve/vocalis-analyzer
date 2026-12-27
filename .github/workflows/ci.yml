@@ -59,7 +59,7 @@ jobs:
           /tmp/clean/bin/vocalis export /tmp/tone.vocalis /tmp/tone.vsqx
           /tmp/clean/bin/vocalis export /tmp/tone.vocalis /tmp/tone.mid
       - name: Upload the package files
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: dist
           path: dist/
