@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Slot
+from PySide6.QtCore import Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -36,6 +36,13 @@ from vocalis_analyzer.core.project_io import (
     missing_audio,
     save_project,
 )
+from vocalis_analyzer.core.recovery import (
+    RecoveryInfo,
+    clear_recovery,
+    default_recovery_dir,
+    find_recovery,
+    write_recovery,
+)
 from vocalis_analyzer.gui.advanced_panel import AdvancedPanel
 from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.music_settings import MusicSettingsBar
@@ -46,6 +53,7 @@ from vocalis_analyzer.gui.waveform_view import WaveformView
 from vocalis_analyzer.gui.worker import AnalysisWorker
 
 APP_NAME = "Vocalis Analyzer"
+AUTOSAVE_INTERVAL_MS = 60_000  # one minute
 AUDIO_FILTER = "Audio files (*.wav *.flac *.mp3);;All files (*)"
 PROJECT_FILTER = f"Vocalis project (*{PROJECT_EXTENSION})"
 EXPORT_FILTER = "VOCALOID4 file (*.vsqx);;MIDI file (*.mid)"
@@ -53,8 +61,9 @@ Yes = QMessageBox.StandardButton.Yes
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, recovery_dir: Path | None = None):
         super().__init__()
+        self.recovery_dir = recovery_dir or default_recovery_dir()
         self.project = Project()
         self.project_path: Path | None = None
         self.dirty = False
@@ -129,6 +138,11 @@ class MainWindow(QMainWindow):
         self.resize(1000, 750)
         self._on_position(0.0)
         self._refresh()
+
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(AUTOSAVE_INTERVAL_MS)
+        self._autosave_timer.timeout.connect(self.autosave)
+        self._autosave_timer.start()
 
     # ----- setup -------------------------------------------------------------
 
@@ -367,7 +381,10 @@ class MainWindow(QMainWindow):
         )
         if answer == buttons.Save:
             return self.save()
-        return answer == buttons.Discard
+        if answer == buttons.Discard:
+            clear_recovery(self.recovery_dir)
+            return True
+        return False
 
     def _default_path(self, suffix: str) -> Path:
         if self.project_path is not None:
@@ -468,6 +485,7 @@ class MainWindow(QMainWindow):
             return False
         self.project_path = path
         self.dirty = False
+        clear_recovery(self.recovery_dir)
         self._refresh()
         self.statusBar().showMessage(f"Saved {path.name}", 5000)
         return True
@@ -764,11 +782,51 @@ class MainWindow(QMainWindow):
         if not self.player.is_playing():
             self.player.seek(note.start)
 
+    # ----- autosave and recovery ---------------------------------------------
+
+    def autosave(self) -> None:
+        """Write unsaved work to the recovery file (called every minute)."""
+        if not self.dirty:
+            return
+        try:
+            write_recovery(self.project, self.project_path, self.recovery_dir)
+        except OSError:
+            self.statusBar().showMessage(
+                "Autosave failed: the recovery file could not be written.", 5000
+            )
+
+    def check_recovery(self) -> None:
+        """At startup: offer to restore work from a session that ended abnormally."""
+        info = find_recovery(self.recovery_dir)
+        if info is None:
+            clear_recovery(self.recovery_dir)  # removes a damaged file, if any
+            return
+        name = info.project_path.name if info.project_path else "an unsaved project"
+        answer = QMessageBox.question(
+            self,
+            "Recover unsaved work?",
+            "Vocalis Analyzer did not close normally last time.\n\n"
+            f"Unsaved changes to {name} (autosaved {info.saved_at}) were found. "
+            "Do you want to restore them?\n\n"
+            "If you choose No, these changes are deleted.",
+        )
+        if answer == Yes:
+            self.restore_recovery(info)
+        else:
+            clear_recovery(self.recovery_dir)
+
+    def restore_recovery(self, info: RecoveryInfo) -> None:
+        self._set_project(info.project, info.project_path, dirty=True)
+        self.statusBar().showMessage(
+            "Recovered your unsaved work. Save the project to keep it.", 8000
+        )
+
     # ----- window ------------------------------------------------------------
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard():
             self.player.stop()
+            clear_recovery(self.recovery_dir)
             event.accept()
         else:
             event.ignore()

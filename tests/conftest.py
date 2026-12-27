@@ -29,3 +29,9 @@ def write_audio(tmp_path):
         return path
 
     return _write
+
+
+@pytest.fixture(autouse=True)
+def isolated_recovery_dir(tmp_path, monkeypatch):
+    """Tests never read or write the real autosave folder."""
+    monkeypatch.setenv("VOCALIS_RECOVERY_DIR", str(tmp_path / "recovery"))

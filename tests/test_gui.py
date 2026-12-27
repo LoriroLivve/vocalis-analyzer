@@ -11,6 +11,7 @@ from vocalis_analyzer.core.model import (
     Project,
     TimeSignature,
 )
+from vocalis_analyzer.core.recovery import find_recovery, write_recovery
 from vocalis_analyzer.gui.advanced_panel import AdvancedPanel
 from vocalis_analyzer.gui.lyrics_dialog import LyricsDialog
 from vocalis_analyzer.gui.main_window import MainWindow
@@ -383,3 +384,43 @@ def test_applying_new_settings_marks_project_unsaved(qtbot):
     window.apply_analysis_settings(AnalysisSettings(smoothing=9))
     assert window.project.settings.smoothing == 9
     assert window.dirty
+
+
+def test_autosave_only_when_there_are_unsaved_changes(qtbot, tmp_path):
+    window = MainWindow(recovery_dir=tmp_path)
+    qtbot.addWidget(window)
+    window.autosave()
+    assert find_recovery(tmp_path) is None
+    window._set_project(Project(notes=[Note(0.0, 0.5, 60)]), None, dirty=False)
+    window.add_note()  # an edit makes the project unsaved
+    window.autosave()
+    assert len(find_recovery(tmp_path).project.notes) == 2
+
+
+def test_saving_removes_recovery_file(qtbot, tmp_path):
+    window = MainWindow(recovery_dir=tmp_path / "rec")
+    qtbot.addWidget(window)
+    window._set_project(Project(notes=[Note(0.0, 0.5, 60)]), None, dirty=True)
+    window.autosave()
+    assert find_recovery(tmp_path / "rec") is not None
+    assert window._write(tmp_path / "song.vocalis")
+    assert find_recovery(tmp_path / "rec") is None
+
+
+def test_restore_recovered_work(qtbot, tmp_path):
+    original = tmp_path / "song.vocalis"
+    write_recovery(Project(notes=[Note(0.0, 0.5, 64)]), original, tmp_path)
+    window = MainWindow(recovery_dir=tmp_path)
+    qtbot.addWidget(window)
+    window.restore_recovery(find_recovery(tmp_path))
+    assert window.project.notes[0].pitch == 64
+    assert window.project_path == original
+    assert window.dirty
+    assert window.windowTitle().startswith("song.vocalis*")
+
+
+def test_no_recovery_question_when_nothing_to_recover(qtbot, tmp_path):
+    window = MainWindow(recovery_dir=tmp_path)
+    qtbot.addWidget(window)
+    window.check_recovery()  # returns quietly; no dialog is shown
+    assert not window.dirty
