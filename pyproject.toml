@@ -48,6 +48,9 @@ dev = [
     "pytest-timeout>=2.4.0",
     "ruff>=0.17.8",
 ]
+release = [
+    "pyinstaller>=6.22.3",
+]
 
 [tool.ruff]
 line-length = 88
