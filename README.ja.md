@@ -105,7 +105,7 @@ Linux では Qt にいくつかのシステムライブラリが必要です（U
 各リリースには wheel とソース配布物も含まれています。
 
 ```bash
-pip install vocalis_analyzer-0.1.0-py3-none-any.whl
+pip install vocalis_analyzer-0.1.1-py3-none-any.whl
 vocalis --help
 vocalis-gui
 ```

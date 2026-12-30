@@ -115,7 +115,7 @@ libfontconfig1 libdbus-1-3 libpulse0`).
 Each release also contains a wheel and a source distribution:
 
 ```bash
-pip install vocalis_analyzer-0.1.0-py3-none-any.whl
+pip install vocalis_analyzer-0.1.1-py3-none-any.whl
 vocalis --help
 vocalis-gui
 ```

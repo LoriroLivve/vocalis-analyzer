@@ -1,6 +1,6 @@
 [project]
 name = "vocalis-analyzer"
-version = "0.1.0"
+version = "0.1.1"
 description = "Turn isolated vocal recordings into editable notes and export MIDI/VSQX for VOCALOID"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -100,7 +100,7 @@ uv run vocalis --help            # 命令行工具
 每个发布版本还包含 wheel 和源码包：
 
 ```bash
-pip install vocalis_analyzer-0.1.0-py3-none-any.whl
+pip install vocalis_analyzer-0.1.1-py3-none-any.whl
 vocalis --help
 vocalis-gui
 ```
